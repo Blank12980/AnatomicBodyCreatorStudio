@@ -1,0 +1,70 @@
+# Root local workspace and all contents.
+/dev/
+
+# Local agent instructions, including nested copies.
+AGENTS.md
+AGENTS.local.md
+CLAUDE.md
+CLAUDE.local.md
+QWEN.md
+QWEN.local.md
+GEMINI.md
+GEMINI.local.md
+
+# MCP server configs (may contain local paths and tokens).
+.mcp.json
+
+# Names without trailing slash match both files and directories.
+.codex
+.qwen
+.claude
+.agents
+.agent
+.gemini
+.cursor
+.cursorrules
+.windsurf
+.windsurfrules
+.roo
+.roorules
+.cline
+.clinerules
+.continue
+.junie
+.openhands
+
+# Other AI tool configs and histories.
+.aider.conf.yml
+.aiderignore
+.aider.input.history
+.aider.chat.history.md
+.github/copilot-instructions.md
+.github/instructions/
+.github/prompts/
+.github/agents/
+
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Python / PyO3 / maturin artifacts
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
