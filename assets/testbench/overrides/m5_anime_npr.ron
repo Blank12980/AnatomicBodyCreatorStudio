@@ -1,0 +1,35 @@
+(
+    schema_version: 1,
+    preset_name: "m5_anime_npr",
+    isolation: Stage(M5),
+    theme: Dark,
+    camera_preset: Face,
+    grid: (
+        spacing_m: 0.5,
+        line_width_px: 1.0,
+        scan_pulse: 0.0,
+        show_reference_frame: true,
+        show_m2_quad_guides: false,
+    ),
+    rig: (
+        style: Anime,
+        height_m: 1.63,
+        head_ratio: 6.8,
+        shoulder_width_m: 0.35,
+        test_pose: "A-Pose",
+        rom_clamping: true,
+    ),
+    anatomy: (
+        muscle_volume_scale: 0.9,
+        xpbd_enabled: true,
+        layer_peeler: 1.0,
+        show_xray_skeleton: false,
+        show_tension_map: false,
+    ),
+    render: (
+        quality: Ultra,
+        aa_mode: Smaa1x,
+        light_azimuth_deg: 120.0,
+        outline_width_px: 1.5,
+    ),
+)

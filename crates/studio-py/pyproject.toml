@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "character-studio"
+version = "0.1.0"
+description = "Python bindings for AnatomicBodyCreatorStudio (Blender/Maya bridge and headless generation)"
+requires-python = ">=3.10"
+license = { text = "MIT OR Apache-2.0" }
+
+[tool.maturin]
+module-name = "character_studio"
+features = ["extension-module"]

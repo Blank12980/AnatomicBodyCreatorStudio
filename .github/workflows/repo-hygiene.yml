@@ -1,0 +1,29 @@
+name: Repository Hygiene
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Check Git Index Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify no /dev/ or banned local AI agent files are tracked
+        run: |
+          set -euo pipefail
+          BANNED_REGEX='^(dev/|(?:.*/)?(AGENTS|CLAUDE|QWEN|GEMINI)(\.local)?\.md|(?:.*/)?\.mcp\.json|(?:.*/)?\.(codex|qwen|claude|agents|agent|gemini|cursor|cursorrules|windsurf|windsurfrules|roo|roorules|cline|clinerules|continue|junie|openhands)(/.*)?|(?:.*/)?\.aider\.(conf\.yml|input\.history|chat\.history\.md)|(?:.*/)?\.aiderignore|\.github/(copilot-instructions\.md|instructions/.*|prompts/.*|agents/.*))$'
+          VIOLATIONS=$(git ls-files | grep -E "$BANNED_REGEX" || true)
+          if [ -n "$VIOLATIONS" ]; then
+            echo "ERROR: Prohibited local workspace or AI agent files are tracked in Git:"
+            echo "$VIOLATIONS"
+            exit 1
+          fi
+          echo "OK: Git index is clean."

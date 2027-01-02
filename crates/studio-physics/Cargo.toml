@@ -1,0 +1,16 @@
+[package]
+name = "studio-physics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+studio-math.workspace = true
+studio-schema.workspace = true
+studio-rig.workspace = true
+studio-anatomy.workspace = true
+thiserror.workspace = true

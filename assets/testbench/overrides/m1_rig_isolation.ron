@@ -1,0 +1,35 @@
+(
+    schema_version: 1,
+    preset_name: "m1_rig_isolation",
+    isolation: Stage(M1),
+    theme: Dark,
+    camera_preset: Front,
+    grid: (
+        spacing_m: 0.5,
+        line_width_px: 1.2,
+        scan_pulse: 0.0,
+        show_reference_frame: true,
+        show_m2_quad_guides: false,
+    ),
+    rig: (
+        style: Anime,
+        height_m: 1.72,
+        head_ratio: 7.0,
+        shoulder_width_m: 0.42,
+        test_pose: "Shoulder-Abduction-120",
+        rom_clamping: true,
+    ),
+    anatomy: (
+        muscle_volume_scale: 1.0,
+        xpbd_enabled: false,
+        layer_peeler: 0.1,
+        show_xray_skeleton: true,
+        show_tension_map: false,
+    ),
+    render: (
+        quality: High,
+        aa_mode: Smaa1x,
+        light_azimuth_deg: 35.0,
+        outline_width_px: 1.0,
+    ),
+)

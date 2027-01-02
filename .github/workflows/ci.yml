@@ -1,0 +1,47 @@
+name: Rust CI (Windows)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-windows:
+    name: Format, Clippy, Test, and Full MVP Gate
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install Python 3.12 (for M7-A2 PyO3 .pyd smoke test)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy (workspace + studio-py extension-module)
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p studio-py --features extension-module -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Build studio-app and studio-testbench
+        run: cargo build -p studio-app -p studio-testbench
+
+      - name: Run full MVP Testbench gate (no-gpu, strict)
+        run: cargo run -p studio-testbench -- --check all --no-gpu --strict

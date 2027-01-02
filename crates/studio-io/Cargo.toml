@@ -1,0 +1,20 @@
+[package]
+name = "studio-io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+studio-math.workspace = true
+studio-schema.workspace = true
+studio-rig.workspace = true
+studio-anatomy.workspace = true
+studio-physics.workspace = true
+image.workspace = true
+ron.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

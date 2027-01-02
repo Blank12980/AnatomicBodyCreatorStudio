@@ -1,0 +1,27 @@
+[package]
+name = "studio-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "studio_py"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+extension-module = ["dep:pyo3", "pyo3/extension-module"]
+embedded = ["dep:pyo3", "pyo3/auto-initialize"]
+
+[lints]
+workspace = true
+
+[dependencies]
+studio-math.workspace = true
+studio-schema.workspace = true
+studio-rig.workspace = true
+studio-anatomy.workspace = true
+studio-physics.workspace = true
+studio-io.workspace = true
+pyo3 = { workspace = true, optional = true }

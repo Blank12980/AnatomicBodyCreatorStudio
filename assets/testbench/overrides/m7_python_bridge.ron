@@ -1,0 +1,35 @@
+(
+    schema_version: 1,
+    preset_name: "m7_python_bridge",
+    isolation: FullStudio,
+    theme: Dark,
+    camera_preset: ThreeQuarter,
+    grid: (
+        spacing_m: 0.5,
+        line_width_px: 1.25,
+        scan_pulse: 0.25,
+        show_reference_frame: true,
+        show_m2_quad_guides: false,
+    ),
+    rig: (
+        style: Anime,
+        height_m: 1.68,
+        head_ratio: 7.0,
+        shoulder_width_m: 0.39,
+        test_pose: "A-Pose",
+        rom_clamping: true,
+    ),
+    anatomy: (
+        muscle_volume_scale: 1.0,
+        xpbd_enabled: true,
+        layer_peeler: 1.0,
+        show_xray_skeleton: false,
+        show_tension_map: false,
+    ),
+    render: (
+        quality: High,
+        aa_mode: Smaa1x,
+        light_azimuth_deg: 35.0,
+        outline_width_px: 1.25,
+    ),
+)

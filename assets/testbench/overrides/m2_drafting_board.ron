@@ -1,0 +1,35 @@
+(
+    schema_version: 1,
+    preset_name: "m2_drafting_board",
+    isolation: Stage(M2),
+    theme: Light,
+    camera_preset: Front,
+    grid: (
+        spacing_m: 0.25,
+        line_width_px: 1.15,
+        scan_pulse: 0.0,
+        show_reference_frame: true,
+        show_m2_quad_guides: true,
+    ),
+    rig: (
+        style: Anime,
+        height_m: 1.62,
+        head_ratio: 6.5,
+        shoulder_width_m: 0.36,
+        test_pose: "T-Pose",
+        rom_clamping: true,
+    ),
+    anatomy: (
+        muscle_volume_scale: 1.0,
+        xpbd_enabled: false,
+        layer_peeler: 1.0,
+        show_xray_skeleton: false,
+        show_tension_map: false,
+    ),
+    render: (
+        quality: High,
+        aa_mode: Smaa1x,
+        light_azimuth_deg: 0.0,
+        outline_width_px: 1.25,
+    ),
+)

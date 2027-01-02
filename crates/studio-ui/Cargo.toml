@@ -1,0 +1,18 @@
+[package]
+name = "studio-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+studio-rhi.workspace = true
+studio-math.workspace = true
+studio-schema.workspace = true
+studio-rig.workspace = true
+studio-anatomy.workspace = true
+ab_glyph.workspace = true
+egui.workspace = true

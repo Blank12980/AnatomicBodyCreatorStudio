@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/studio-math",
+    "crates/studio-schema",
+    "crates/studio-rig",
+    "crates/studio-anatomy",
+    "crates/studio-physics",
+    "crates/studio-io",
+    "crates/studio-rhi",
+    "crates/studio-rhi-dx12",
+    "crates/studio-render",
+    "crates/studio-py",
+    "crates/studio-ui",
+    "crates/studio-app",
+    "tools/studio-testbench",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+studio-math = { path = "crates/studio-math" }
+studio-schema = { path = "crates/studio-schema" }
+studio-rig = { path = "crates/studio-rig" }
+studio-anatomy = { path = "crates/studio-anatomy" }
+studio-physics = { path = "crates/studio-physics" }
+studio-io = { path = "crates/studio-io" }
+studio-rhi = { path = "crates/studio-rhi" }
+studio-rhi-dx12 = { path = "crates/studio-rhi-dx12" }
+studio-render = { path = "crates/studio-render" }
+studio-py = { path = "crates/studio-py" }
+studio-ui = { path = "crates/studio-ui" }
+
+glam = "0.34"
+bytemuck = { version = "1.25", features = ["derive"] }
+slotmap = "1.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ron = "0.12"
+toml = "1.2"
+thiserror = "2.0"
+clap = { version = "4.6", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = { version = "0.4", features = ["serde"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Threading"] }
+raw-window-handle = "0.6"
+ab_glyph = "0.2.33"
+winit = "0.30.13"
+egui = "0.38.1"
+egui-winit = "0.38.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+pyo3 = { version = "0.30.1", default-features = false, features = ["macros"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# These two sculpt, dress and move the character on the CPU for every frame.
+# Without optimisation a debug studio stutters and its tests take minutes.
+[profile.dev.package.studio-anatomy]
+opt-level = 2
+
+[profile.dev.package.studio-physics]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

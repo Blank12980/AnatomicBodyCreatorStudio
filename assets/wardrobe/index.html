@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>LINEA · Гардероб ABCS</title>
+<style>
+:root {
+  --canvas:#f2f0e9; --tile:#eae7de; --ink:#171d1b; --line:#cbc6b8;
+  --muted:#43504b; --accent:#1f6b56; --paper:#fff;
+  --mono:"IBM Plex Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme:dark) {
+  :root { --canvas:#121615; --tile:#1e2623; --ink:#e5ece9; --line:#313e39;
+    --muted:#a6b4ae; --accent:#74bca4; --paper:#121615 }
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--canvas); color:var(--ink); font:14px/1.5 "IBM Plex Sans","Segoe UI",sans-serif }
+main, header, footer { width:min(1232px,92%); margin:auto }
+header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px;
+  padding:32px 0 24px; border-bottom:2px solid var(--ink) }
+h1, h2, p { margin:0 }
+h1 { font-size:24px; line-height:30px; letter-spacing:-.02em }
+h1 b { font:500 12px var(--mono); color:var(--accent); margin-left:12px; white-space:nowrap }
+h2 { font-size:20px; font-weight:600; letter-spacing:-.015em }
+small, .id { font:12px/16px var(--mono); color:var(--accent) }
+a { color:var(--accent); text-underline-offset:4px }
+.views { display:flex; align-items:center; flex-wrap:wrap; gap:12px; justify-content:space-between; padding:16px 0 }
+nav { display:flex; flex-wrap:wrap; gap:8px }
+.categories { display:grid; gap:8px }
+#mono-nav { align-items:center }
+#mono-nav b { color:var(--accent); margin-right:4px; font-size:14px }
+nav a { text-decoration:none; color:var(--muted); padding:6px 12px; border:1px solid var(--line); border-radius:9999px }
+button { background:none; color:inherit; cursor:pointer; border:0; font:inherit; padding:0 }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+.switch { display:flex; border:1px solid var(--line); border-radius:7px; padding:3px }
+.switch button { min-height:38px; padding:0 14px; border-radius:6px }
+.switch button[aria-pressed=false]:hover { background:var(--tile) }
+.switch [aria-pressed=true] { background:var(--accent); color:var(--paper) }
+.download { display:flex; gap:16px; align-items:center; flex-wrap:wrap }
+section { padding:20px 0 28px; border-top:1px solid var(--line) }
+section h2 { display:flex; align-items:center; margin-bottom:16px; gap:12px }
+.grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px }
+@media(min-width:681px) {
+  .grid:has(.item:nth-child(2):last-child) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+.item { text-align:left; display:flex; flex-direction:column; gap:8px; border-radius:7px }
+.item img { background:var(--tile); border-radius:7px; border:1px solid transparent; width:100%; aspect-ratio:1040/902 }
+.mono .item img, .inner .item img, dialog.mono img, dialog.inner img { background:color-mix(in srgb,var(--tile),var(--muted) 38%) }
+.item:hover img, nav a:hover { border-color:var(--accent) }
+.item strong { font-size:17px; font-weight:600; display:flex; justify-content:space-between; width:100%; align-items:center }
+.item span:last-child, footer, header p, dialog p { color:var(--muted) }
+footer { padding:20px 0 40px; border-top:1px solid var(--line) }
+dialog { background:var(--canvas); color:var(--ink); border:none; border-radius:12px; padding:20px;
+  width:min(92vw,1040px); max-height:95dvh }
+dialog::backdrop { background:#0e1211cc }
+#zoom { position:relative; display:block; margin:auto; overflow:hidden; border-radius:7px;
+  width:min(100%,max(200px,calc((95dvh - 246px) * 1040 / 902))); cursor:zoom-in }
+#zoom[aria-pressed=true] { cursor:zoom-out; touch-action:none }
+dialog img { display:block; width:100%; aspect-ratio:1040/902; background:var(--tile) }
+#zoom[aria-pressed=true] img { transform:scale(var(--factor)) }
+#zoom span { position:absolute; bottom:10px; right:10px; padding:4px 9px; border-radius:6px;
+  font:13px/20px var(--mono); background:var(--canvas); color:var(--ink); border:1px solid var(--line) }
+.bar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px }
+.bar > button { padding:8px; text-decoration:underline; text-underline-offset:4px }
+dialog .switch { width:fit-content; margin:0 auto 12px }
+dialog .bar:last-child { margin:8px 0 0 }
+.caption { display:flex; gap:8px 16px; justify-content:space-between; flex-wrap:wrap; margin-top:12px }
+.caption a { white-space:nowrap }
+#box .download { justify-content:space-between; margin-bottom:12px }
+#box h2 { margin:0 }
+#box .clips { display:grid; grid-template-columns:9fr 10fr; gap:20px; margin-top:18px }
+#box figure { min-width:0; margin:0 }
+#box video { display:block; width:100%; height:auto; border-radius:7px; background:var(--tile) }
+#box figcaption { margin-top:8px }
+details { margin-top:20px; border-top:1px solid var(--line) }
+summary { padding:16px 0; font-weight:600; cursor:pointer; color:var(--accent) }
+details a { display:block; width:fit-content; max-width:100% }
+details a + a { margin-top:16px }
+details img { display:block; width:100%; height:auto; margin-top:6px; border-radius:7px }
+@media(max-width:680px) {
+  #box .clips { grid-template-columns:1fr }
+  .grid { grid-template-columns:1fr; gap:20px }
+  header { padding:16px 0 }
+  h1 b { display:block; margin:4px 0 }
+  .switch { flex:1 } .switch button { flex:1 }
+  .switch button { padding:0 8px }
+  dialog { padding:12px }
+  .bar { gap:4px }
+  .bar > button { padding:8px 4px }
+  dialog .switch { width:100% }
+  nav { gap:6px } nav a { padding:4px 10px }
+}
+</style>
+<header>
+  <div><h1>LINEA <b>ABCS &nbsp;/&nbsp; BLENDER 5.3</b></h1><p>38 фасонов · 13 групп · две посадки</p></div>
+  <div class="download">
+    <div class="switch" id="fit" role="group" aria-label="Посадка">
+      <button id="female" aria-pressed="true">Женщина</button>
+      <button id="male" aria-pressed="false">Мужчина</button>
+    </div>
+    <a download href="LINEA_female.blend" id="file">LINEA_female.blend ↓</a>
+  </div>
+</header>
+<main>
+  <div class="views">
+    <div class="categories">
+      <nav id="base-nav" aria-label="Категории"></nav>
+      <nav id="mono-nav" aria-label="Однотонный оверсайз"><b>Оверсайз · Mono</b></nav>
+      <div><a href="#box">Футболка Box · Посадка и движение ↓</a></div>
+    </div>
+    <div class="switch angles" role="group" aria-label="Ракурс"></div>
+  </div>
+  <div id="gallery"></div>
+  <section id="box" aria-labelledby="box-title">
+    <div class="download">
+      <h2 id="box-title"><small>M22</small> Box · Захват подола</h2>
+      <a href="LINEA_Box.blend" download>Скачать сцену Blender ↓</a>
+    </div>
+    <p>Левая рука зажимает подол между пальцами, тянет его вперёд и отпускает. Участок переднего края у пальцев растягивается со 163 до 182 мм и возвращается к исходной длине. На втором видео захват виден крупным планом.</p>
+    <div class="clips">
+      <figure>
+        <video controls muted loop playsinline preload="none" poster="Box.webp" width="1440" height="1120"
+               aria-label="Движение футболки Box на манекене" src="Box.mp4"></video>
+        <figcaption><a href="Box.mp4">Общий план · MP4</a></figcaption>
+      </figure>
+      <figure>
+        <video controls muted loop playsinline preload="none" poster="Box_detail.webp" width="1280" height="920"
+               aria-label="Захват подола пальцами" src="Box_detail.mp4"></video>
+        <figcaption><a href="Box_detail.mp4">Крупный план · MP4</a></figcaption>
+      </figure>
+    </div>
+    <details>
+      <summary>Сравнить посадку Box на двух манекенах</summary>
+      <a href="Box_female.webp">F22 · Женская посадка
+        <img src="Box_female.webp" width="2640" height="816" loading="lazy" alt="Футболка Box на женском манекене спереди, сбоку и со спины">
+      </a>
+      <a href="Box_male.webp">M22 · Мужская посадка
+        <img src="Box_male.webp" width="2640" height="816" loading="lazy" alt="Футболка Box на мужском манекене спереди, сбоку и со спины">
+      </a>
+    </details>
+  </section>
+</main>
+<footer>
+  <p>В Blender вернитесь на кадр 1 и отметьте нужные вещи в Outliner. Код под изображением совпадает с началом имени коллекции.</p>
+  <p>Для колготок 31–33 отключите носки. В коллекциях белья 34–38 оставьте включёнными 01 Cut и 02 Finish. В женской версии верх можно включить отдельно через 03 Top и 04 Top finish. Цвет меняется в группах Dye через Fabric color.</p>
+  <p>Для вещей Mono выберите 01 Cut → Shell в Shader Editor. Выделите узел MONO, нажмите Tab и поменяйте Fabric color. Цвет изменится у всей вещи, включая строчки и фурнитуру.</p>
+  <p>Откройте UV-шаблон из карточки вещи и сохраните копию через Ctrl+S. Нарисуйте принт, скройте направляющие и экспортируйте прозрачный PNG. В Shader Editor откройте материал Shell, загрузите PNG в Your image и поставьте Image amount на 1.</p>
+</footer>
+<dialog aria-labelledby="title">
+  <div class="bar"><h2 id="title" aria-live="polite"></h2><button id="close">Закрыть</button></div>
+  <div class="switch angles" role="group" aria-label="Ракурс"></div>
+  <button id="zoom" aria-label="Увеличить изображение" aria-pressed="false">
+    <img alt="" draggable="false"><span aria-hidden="true"></span>
+  </button>
+  <div class="caption"><p></p><a id="pattern" target="_blank" rel="noopener">UV-шаблон · SVG ↗</a></div>
+  <div class="bar"><button id="prev">← Назад</button><a id="full" target="_blank" rel="noopener">Оригинал</a><button id="next">Далее →</button></div>
+</dialog>
+<script>
+const groups = ['Футболки','Толстовки','Шорты','Ботинки','Носки','Кофты','Свитшоты','Футболки','Толстовки','Худи','Колготки','Нижнее бельё','Чёрное и белое бельё'];
+const comparisons = {
+  7: {id:'tee-fit', file:'Mono', title:'Сравнить три футболки на манекене', width:2640, height:660,
+      text:'Тонкий плотный трикотаж, закрытая круглая горловина и цельный низ без разрезов.'},
+  10: {id:'tights-fit', file:'Tights', title:'Посмотреть колготки с футболками и шортами', width:2880, height:1410,
+       text:'Слева направо — Sable с Box и Cargo, Garnet с Drift и Court, Argyle с Square и Marina.'},
+  11: {id:'underwear-fit', file:'Underwear', title:'Сравнить три фасона на манекене', width:2880, height:860,
+       text:'Слева направо — молочный Alba, спортивный Sprint и бордовый Iris.'},
+  12: {id:'intimates-fit', file:'Intimates', title:'Сравнить посадку Noir и Neige', width:2160, height:920,
+       text:'Один крой в двух цветах. У чёрного Noir и белого Neige гладкая ткань, цельные боковины и строчки в тон.'}
+};
+const looks = [
+  ['Petal','Круглый вырез, нагрудный карман с цветком, двойная строчка.'],
+  ['Rally','Удлинённый рукав, контрастная кокетка, полосы на манжетах.'],
+  ['Vector','Короткая футболка с V-образным вырезом и боковыми вставками.'],
+  ['Cloud','Мягкий капюшон, люверсы и сквозной накладной карман.'],
+  ['Switch','Молния по всей длине, два кармана, кант и полосы на рукавах.'],
+  ['Summit','Двухцветное худи со спущенной линией плеча и нашивкой.'],
+  ['Court','Спортивный крой с лампасами и поясом на шнурке.'],
+  ['Marina','Отвороты, шлёвки, заклёпки и задние карманы.'],
+  ['Cargo','Длинные шорты с объёмными карманами и клапанами на кнопках.'],
+  ['Quarry','Высокая шнуровка, усиленный мысок и двойной рант.'],
+  ['Metro','Эластичные вставки, две пряжки и высокая подошва.'],
+  ['Alpine','Контрастные шнурки, жёсткий задник и рельефный протектор.'],
+  ['Tabi','Короткая посадка, выделенные пятка и мысок.'],
+  ['Track','Спортивные носки в рубчик с полосатой резинкой.'],
+  ['Alpin','Высокие гольфы с контрастными вставками и фактурной вязкой.'],
+  ['Aran','Кардиган с вязаными косами, V-образным вырезом и пуговицами.'],
+  ['Meringue','Укороченная полосатая кофта на пуговицах.'],
+  ['Forester','Воротник-стойка, молния и два кармана с клапанами.'],
+  ['Varsity','Контрастные рукава и треугольная вставка под горловиной.'],
+  ['Blossom','Фактурная вязка, широкая полоса и рельефный цветок.'],
+  ['Polar','Высокий воротник, короткая молния и контрастная кокетка.'],
+  ['Box','Белая футболка прямого кроя со спущенным плечом.'],
+  ['Drift','Чёрная удлинённая футболка с широкими рукавами до локтя.'],
+  ['Square','Пепельно-серая футболка с укороченным корпусом и свободными рукавами.'],
+  ['Loft','Белая толстовка с круглой горловиной и объёмными рукавами.'],
+  ['Pilot','Чёрная толстовка со стойкой, молнией и прорезными карманами.'],
+  ['Fjord','Серая толстовка с высокой стойкой и короткой молнией.'],
+  ['Dune','Белое худи с карманом-кенгуру и плетёными шнурками.'],
+  ['Night','Чёрное худи на молнии с двумя карманами и шнурками в тон.'],
+  ['Fog','Серое худи без шнурков, с объёмным капюшоном и широкими манжетами.'],
+  ['Sable','Матовые графитовые колготки с гладким поясом, уплотнённой пяткой и мыском.'],
+  ['Garnet','Бордовые колготки в рубчик с высокой посадкой и тёмной боковой полосой.'],
+  ['Argyle','Синие колготки с ромбами, плотным верхом и светлой строчкой сзади.'],
+  ['Alba','Молочный топ в рубчик и высокие слипы с песочной окантовкой.',
+    'Молочные боксеры в рубчик с песочной окантовкой.'],
+  ['Sprint','Спортивный топ и облегающие шортики с мятными вставками.',
+    'Удлинённые спортивные боксеры с мятными вставками.'],
+  ['Iris','Бордовый бралетт и слипы с пыльно-розовыми вставками.',
+    'Бордовые трусы с контрастными боковыми вставками.'],
+  ['Noir','Чёрный бюстгальтер с гладкими округлыми чашками и тонкими бретелями. Классические слипы в тон.',
+    'Чёрные трусы-слипы с широким эластичным поясом и строчкой в тон.'],
+  ['Neige','Белый бюстгальтер с тонкими бретелями и узкой перемычкой между чашками. Гладкие белые слипы.',
+    'Белые трусы-слипы из гладкого трикотажа с цельными боковинами.']
+];
+const pick = selector => document.querySelector(selector);
+const dialog = pick('dialog');
+const angles = {front:'Спереди',back:'Сзади',detail:'Детали'};
+const motifs = ['Ветка сакуры','Карп кои','Горный пейзаж'];
+const finishing = [
+  ...motifs, ...motifs,
+  'Молния заднего кармана','Двойная строчка на карманах','Строчка и закрепки на клапанах',
+  'Шнуровка и рант','Ремни с пряжками','Шнуровка и мысок',
+  'Швы на пятке','Полосатая резинка','Вязка и контрастный узор',
+  ...motifs, motifs[1], motifs[0], motifs[2],
+  'Закрытая круглая горловина и тонкая строчка в тон','Мелкое плетение чёрного трикотажа','Узкая окантовка из той же ткани',
+  'Отстрочка под горловиной','Бегунок и зубцы молнии','Стойка и короткая молния',
+  'Усиленные люверсы и плетение шнурков','Застёжка и шнурки','Центральный шов и двойная строчка по краю капюшона',
+  'Усиленный мысок и переход к пятке','Рубчик, боковая полоса и эластичный пояс','Ромбы и задняя строчка',
+  'Рубчик и отделка края','Полосатый пояс и боковая вставка','Двойная строчка вдоль V-образного выреза',
+  'Плавный контур чашек и узкая перемычка','Тонкая окантовка и строчка в тон'
+];
+const briefs = [
+  ['Молочный трикотаж и песочная окантовка.', 'Рубчик и эластичный пояс.'],
+  ['Удлинённые штанины с контрастными вставками.', 'Боковая панель и строчка на поясе.'],
+  ['Пыльно-розовые боковые вставки.', 'Отделка края и контрастная вставка.'],
+  ['Цельная задняя деталь и чёрный пояс.', 'Пояс и боковой шов в тон.'],
+  ['Гладкая белая ткань и тонкая окантовка.', 'Передняя вставка и эластичный пояс.']
+];
+let sex = 'female', index = 0, view = 'front';
+const number = i => String(i+1).padStart(2,'0');
+const code = i => sex[0].toUpperCase()+number(i);
+const source = i => 'catalog/'+code(i)+(view==='front' ? '' : '-'+view)+'.webp';
+const caption = i => looks[i][0]+' · '+angles[view];
+function description(i) {
+  if(view==='front') return sex==='male' && looks[i][2] ? looks[i][2] : looks[i][1];
+  if(sex==='male' && i>=33) return briefs[i-33][view==='back' ? 0 : 1];
+  if(view==='back' && i>=30) return [
+    'Тонкая строчка по задней стороне ног.', 'Бордовый рубчик и тёмная пятка.',
+    'Светлая строчка по центру ромбов.', 'Глубокая пройма и тонкая окантовка.',
+    'Широкие бретели и контрастные боковые панели.', 'V-образная вставка на спинке.',
+    'Тонкие чёрные бретели с регуляторами и гладкий пояс.', 'Белые бретели с регуляторами и цельные боковины слипов.'
+  ][i-30];
+  if(view==='back' && i>=21) return ['Белый','Чёрный','Пепельно-серый'][i%3]+' · однотонная спинка без принта.';
+  if(motifs.includes(finishing[i])) return finishing[i]+' · объёмная вышивка на спине.';
+  if(view==='back' && i>=9 && i<12) return 'Прошитый задник, заклёпки и рельефные шевроны.';
+  if(view==='back' && i>=12 && i<15) return 'Двойная строчка и шевроны на пятке.';
+  return finishing[i]+'.';
+}
+const zoom = pick('#zoom');
+const photo = zoom.querySelector('img');
+let magnified=false, touchStart=null, moved=false;
+function magnify(active) {
+  magnified=active;
+  const factor=index>=21 && view==='detail' ? 3 : 2;
+  zoom.style.setProperty('--factor',factor);
+  zoom.setAttribute('aria-pressed',String(active));
+  zoom.querySelector('span').textContent=(active ? 1 : factor)+'×';
+  photo.style.transformOrigin='50% 50%';
+}
+function focusPoint(e) {
+  const rect=zoom.getBoundingClientRect();
+  const percent=value=>Math.max(0,Math.min(100,value*100))+'%';
+  photo.style.transformOrigin=percent((e.clientX-rect.left)/rect.width)+' '+percent((e.clientY-rect.top)/rect.height);
+}
+zoom.onpointerdown=e=>{
+  moved=false;
+  touchStart=e.pointerType==='touch' ? [e.clientX,e.clientY] : null;
+};
+zoom.onpointermove=e=>{
+  if(!magnified) return;
+  if(touchStart && Math.hypot(e.clientX-touchStart[0],e.clientY-touchStart[1])>5) moved=true;
+  focusPoint(e);
+};
+zoom.onclick=e=>{
+  if(e.detail && moved) return;
+  magnify(!magnified);
+  if(magnified && e.detail) focusPoint(e);
+};
+function detail(i) {
+  index = (i+looks.length)%looks.length;
+  magnify(false);
+  dialog.classList.toggle('mono',index>=21 && index<30);
+  dialog.classList.toggle('inner',index>=30);
+  pick('#title').textContent = code(index)+' · '+looks[index][0];
+  photo.src = pick('#full').href = source(index);
+  pick('#pattern').href = 'patterns/'+code(index)+'.svg';
+  photo.alt = caption(index);
+  pick('dialog p').textContent = description(index);
+  if (!dialog.open) dialog.showModal();
+}
+function refresh() {
+  for (const button of document.querySelectorAll('#fit button')) {
+    button.setAttribute('aria-pressed',button.id===sex);
+  }
+  for (const button of document.querySelectorAll('.angles button')) {
+    button.setAttribute('aria-pressed',button.dataset.view===view);
+  }
+  pick('#file').href = 'LINEA_'+sex+'.blend';
+  pick('#file').textContent = 'LINEA_'+sex+'.blend ↓';
+  for (const {id,file} of Object.values(comparisons)) {
+    const comparison=pick('#'+id);
+    comparison.href=file+'_'+sex+'.webp';
+    const shot=comparison.querySelector('img');
+    if (shot.src!==comparison.href) shot.src=comparison.href;
+    shot.alt=comparison.textContent.trim()+' на '+(sex==='female'?'женском':'мужском')+' манекене';
+  }
+  document.querySelectorAll('.item').forEach((card,i)=>{
+    card.querySelector('img').src=source(i);
+    card.querySelector('img').alt=caption(i);
+    card.querySelector('.id').textContent=code(i);
+    card.querySelector('span').textContent=description(i);
+  });
+  if(dialog.open) detail(index);
+}
+groups.forEach((name,k)=>{
+  const section=document.createElement('section');
+  section.id='group-'+k;
+  const mono=k>=7 && k<=9;
+  section.classList.toggle('mono',mono);
+  section.classList.toggle('inner',k>=10);
+  section.innerHTML='<h2><small>'+number(k)+'</small>'+name+(mono?' оверсайз':'')+'</h2><div class="grid"></div>';
+  if(comparisons[k]) {
+    const {id,title,text,width,height}=comparisons[k];
+    const names=looks.slice(k*3,k*3+3).map(item=>item[0]).join(' · ');
+    section.insertAdjacentHTML('beforeend',`
+      <details>
+        <summary>${title}</summary>
+        <p>${text}</p>
+        <a id="${id}">${names}
+          <img width="${width}" height="${height}" loading="lazy" alt="">
+        </a>
+      </details>`);
+  }
+  const link=document.createElement('a');
+  link.href='#'+section.id;
+  link.textContent=name;
+  pick(mono?'#mono-nav':'#base-nav').append(link);
+  for(let i=k*3;i<Math.min(k*3+3,looks.length);i++) {
+    const card=document.createElement('button');
+    card.className='item';
+    card.innerHTML='<img alt=""><strong>'+looks[i][0]+'<small class="id"></small></strong><span></span>';
+    card.onclick=()=>detail(i);
+    section.querySelector('.grid').append(card);
+  }
+  pick('#gallery').append(section);
+});
+for (const button of document.querySelectorAll('#fit button')) {
+  button.onclick=()=>{ sex=button.id; refresh(); };
+}
+for (const control of document.querySelectorAll('.angles')) {
+  for (const [i,key] of Object.keys(angles).entries()) {
+    const button=document.createElement('button');
+    button.dataset.view=key;
+    button.textContent=angles[key];
+    button.title=angles[key]+' ('+(i+1)+')';
+    button.onclick=()=>{ view=key; refresh(); };
+    control.append(button);
+  }
+}
+pick('#prev').onclick=()=>detail(index-1);
+pick('#next').onclick=()=>detail(index+1);
+pick('#close').onclick=()=>dialog.close();
+dialog.onkeydown=e=>{
+  if(e.key==='ArrowRight') detail(index+1);
+  if(e.key==='ArrowLeft') detail(index-1);
+};
+document.addEventListener('keydown',e=>{
+  if(!e.ctrlKey && !e.altKey && !e.metaKey && /^[123]$/.test(e.key)) {
+    const group=dialog.open ? 'dialog' : 'main';
+    const button=pick(group+' .angles').children[Number(e.key)-1];
+    button.click();
+    if(dialog.open) button.focus({preventScroll:true});
+  }
+});
+refresh();
+</script>
+</html>

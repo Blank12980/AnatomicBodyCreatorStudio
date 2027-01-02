@@ -1,0 +1,35 @@
+(
+    schema_version: 1,
+    preset_name: "m3_muscles_xpbd",
+    isolation: Stage(M3),
+    theme: Dark,
+    camera_preset: ThreeQuarter,
+    grid: (
+        spacing_m: 0.5,
+        line_width_px: 1.25,
+        scan_pulse: 0.2,
+        show_reference_frame: true,
+        show_m2_quad_guides: false,
+    ),
+    rig: (
+        style: Real,
+        height_m: 1.78,
+        head_ratio: 7.5,
+        shoulder_width_m: 0.45,
+        test_pose: "Elbow-Flex-110",
+        rom_clamping: true,
+    ),
+    anatomy: (
+        muscle_volume_scale: 1.18,
+        xpbd_enabled: true,
+        layer_peeler: 0.45,
+        show_xray_skeleton: true,
+        show_tension_map: true,
+    ),
+    render: (
+        quality: High,
+        aa_mode: Taa,
+        light_azimuth_deg: 45.0,
+        outline_width_px: 0.0,
+    ),
+)
