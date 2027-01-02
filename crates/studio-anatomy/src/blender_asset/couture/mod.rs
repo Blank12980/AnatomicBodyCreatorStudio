@@ -2,6 +2,7 @@
 //! that share one painted atlas. Shape stays simple, the drawing carries the
 //! detail, and the same atlas travels with the exported model.
 use super::{CausalDeformParams, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 mod canvas;
 pub mod closet;
@@ -26,7 +27,7 @@ pub use paint::{Atlas, UNITS};
 pub(super) use paint::{Dab, Tile};
 
 /// Colour schemes. Cloth and hair choose theirs independently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Scheme {
     #[default]
@@ -119,7 +120,7 @@ impl Scheme {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Pattern {
     #[default]
@@ -180,7 +181,7 @@ impl Palette {
 }
 
 /// Upper teeth of a drawn face.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Teeth {
     #[default]
@@ -195,7 +196,8 @@ impl Teeth {
 
 /// Choices specific to the illustrated look. The default leaves every other
 /// character exactly as before.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Design {
     /// Drawn eyes and a clean two-tone face instead of the sculpted ones.
     pub drawn: bool,
@@ -211,6 +213,7 @@ pub struct Design {
     pub teeth: Teeth,
     /// Eyes in layers that can move over each other. On the stage the lids
     /// cut the drawing anew in every frame, a morph target cannot do that.
+    #[serde(skip)]
     pub layers: bool,
 }
 

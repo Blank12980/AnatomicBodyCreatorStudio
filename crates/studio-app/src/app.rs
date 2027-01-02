@@ -38,7 +38,7 @@ use studio_schema::{
     SettingsTab, StudioOverrideBundle, StudioThemeMode, StudioThemePalette, StyleProfile,
     TestbenchToAppMessage, UiLanguage, UxStage, ViewStageMode, WorkspaceLayerTab,
 };
-use studio_ui::diegetic::{Tint, CLOSET_PAGE, HAIR_PAGE};
+use studio_ui::diegetic::{fitting::ATLAS_PAGE, Tint, HAIR_PAGE};
 use studio_ui::{
     build_atelier_loader_overlay, build_diegetic_ui, build_startup_loader_overlay,
     compute_diegetic_fingerprints, ray_intersect_panel, BootStageItem, DiegeticSnapshot,
@@ -63,6 +63,8 @@ pub use looks::{parse_view, Subject};
 mod hostess;
 mod menu;
 pub(crate) use menu::Desk;
+mod fitting;
+mod model_io;
 #[cfg(test)]
 mod pages;
 mod sculpt;
@@ -144,6 +146,12 @@ pub(crate) struct BootedPayload {
     pub ipc_enabled: bool,
     pub start_developer: bool,
     pub window_hint: WindowHint,
+    pub outline_px: f32,
+    pub light_azimuth_deg: f32,
+    pub soft_physics: SoftTissuePhysicsConfig,
+    pub last_model_path: Option<PathBuf>,
+    pub last_model_dir: Option<PathBuf>,
+    pub status_line: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -428,6 +436,8 @@ pub struct StudioApp {
     outfit_preset: u8,
     lip_color_preset: u8,
     right_hand: bool,
+    fitting: fitting::Desk,
+    show_lore: bool,
     /// Colours that the hair designer and the closet are mixing.
     edit_tips: bool,
     edit_dye: Dye,
@@ -438,6 +448,9 @@ pub struct StudioApp {
     divider: f32,
     last_picked: String,
     status_line: String,
+    last_model_dir: Option<PathBuf>,
+    last_model_path: Option<PathBuf>,
+    modifiers: winit::keyboard::ModifiersState,
     active_loader: Option<ActiveLoader>,
     forced_loader_shot: Option<(f32, String)>,
     startup_fade: Option<StartupFade>,
@@ -493,8 +506,8 @@ impl StudioApp {
         let male_path = find_asset_path("male_canon.abcs").expect("missing male_canon.abcs");
         // Each of them builds its bones and muscles on load.
         let (female_asset, male_asset) = std::thread::scope(|scope| {
-            let male = scope.spawn(|| SculptedCharacterAsset::load_from_path(&male_path));
-            let female = SculptedCharacterAsset::load_from_path(&female_path);
+            let male = scope.spawn(|| SculptedCharacterAsset::load_studio(&male_path));
+            let female = SculptedCharacterAsset::load_studio(&female_path);
             let male = match male.join() {
                 Ok(male) => male,
                 Err(panic) => std::panic::resume_unwind(panic),
@@ -578,6 +591,8 @@ impl StudioApp {
             outfit_preset: 0,
             lip_color_preset: 1,
             right_hand: false,
+            fitting: Default::default(),
+            show_lore: false,
             edit_tips: false,
             edit_dye: Dye::Top,
             brow_color_preset: 0,
@@ -587,6 +602,9 @@ impl StudioApp {
             divider: 0.5,
             last_picked: "—".to_owned(),
             status_line: "Готово · DX12".to_owned(),
+            last_model_dir: None,
+            last_model_path: None,
+            modifiers: winit::keyboard::ModifiersState::empty(),
             active_loader: None,
             forced_loader_shot: None,
             startup_fade: None,
@@ -856,9 +874,9 @@ impl StudioApp {
 
     fn apply_action(&mut self, action: UiAction, norm_u: f32) {
         match action {
+            UiAction::Fitting(c) => self.fit_choice(c),
             UiAction::Navigate(AppScreen::Developer) => self.enter_developer(),
             UiAction::LeaveScene => self.leave_developer(),
-            UiAction::SetBust(_) if self.deform.youthful() => self.explain_fixed_chest(),
             UiAction::SetBust(preset) => self.choose_bust(preset),
             UiAction::SetRegion(preset) => self.set_region(preset),
             UiAction::MiraFace => self.whole_face(&CausalDeformParams::mira()),
@@ -979,7 +997,12 @@ impl StudioApp {
                 self.dirty_character = true;
             }
             UiAction::RestartScene => self.restart_scene(self.motion.mode),
+            UiAction::ShowLore(show) => {
+                self.show_lore = show && self.screen == AppScreen::Presets;
+                self.hovered_hit = None;
+            }
             UiAction::Navigate(target) => {
+                self.show_lore = false;
                 self.leave_developer();
                 let prev = self.screen;
                 self.recast(prev, target);
@@ -1002,7 +1025,7 @@ impl StudioApp {
             UiAction::SelectSubTab(idx) => {
                 let ti = self.workspace_tab as usize;
                 let max_sub = match self.workspace_tab {
-                    WorkspaceLayerTab::L3Appearance => CLOSET_PAGE,
+                    WorkspaceLayerTab::L3Appearance => ATLAS_PAGE,
                     WorkspaceLayerTab::Face => 6,
                     WorkspaceLayerTab::L2Muscles => 2,
                     _ => 1,
@@ -1112,6 +1135,7 @@ impl StudioApp {
             }
             UiAction::SelectGender(g) => {
                 self.return_to_desk();
+                self.fitting.end_preview(&mut self.deform);
                 self.motion = LiveMotion::default();
                 let mut outfit_style = self.deform.outfit_style;
                 if self.overrides.rig.gender != g || self.screen == AppScreen::NewCharacter {
@@ -1142,6 +1166,11 @@ impl StudioApp {
                     },
                     hair: self.deform.hair,
                     closet: self.deform.closet,
+                    linea: studio_anatomy::blender_asset::linea::Fitting {
+                        look: self.deform.linea.look,
+                        prints: self.deform.linea.prints.clone(),
+                        ..Default::default()
+                    },
                     outfit_style,
                     outfit_color_linear: OUTFIT_LIN_PRESETS[usize::from(self.outfit_preset).min(4)],
                     ..studio_model(g)
@@ -1280,6 +1309,8 @@ impl StudioApp {
                     self.dirty_character = true;
                 } else if !self.soft_cfg.enabled {
                     self.motion.reset_physics();
+                    self.deform.linea.offsets = Default::default();
+                    self.deform.linea.cloth = Vec3::ZERO;
                     self.deform.hair_offsets.clear();
                     self.deform.soft_offsets = Default::default();
                     self.dirty_character = true;
@@ -1302,6 +1333,8 @@ impl StudioApp {
             }
             UiAction::ApplyPreset(id) => self.apply_preset(id),
             UiAction::ResetCharacter => self.apply_preset("reset"),
+            UiAction::ExportModelConfig => self.prompt_export_model_config(),
+            UiAction::ImportModelConfig => self.prompt_import_model_config(),
             UiAction::ExportGlb => {
                 self.export_figure(std::env::temp_dir().join("anatomic_studio_export.glb"));
             }
@@ -1313,6 +1346,7 @@ impl StudioApp {
                 self.apply_slider_value(sid, v);
             }
         }
+        self.guard_fitting();
     }
 
     fn toggle_preview(&mut self) {
@@ -1335,23 +1369,6 @@ impl StudioApp {
     }
 
     fn apply_slider_value(&mut self, sid: SliderId, v: f32) {
-        let bust = matches!(
-            sid,
-            SliderId::BustSize
-                | SliderId::BustFullness
-                | SliderId::BustPtosis
-                | SliderId::BustSeparation
-                | SliderId::BustHeight
-                | SliderId::BustBaseWidth
-                | SliderId::BustLowerFullness
-                | SliderId::BustTail
-                | SliderId::BustAsymmetry
-                | SliderId::BustFirmness
-        );
-        if bust && self.deform.youthful() {
-            self.explain_fixed_chest();
-            return;
-        }
         match sid {
             SliderId::HeightDelta => self.deform.height_delta = v,
             SliderId::ShoulderWidth => self.deform.shoulder_width = v,
@@ -1537,6 +1554,7 @@ impl StudioApp {
             SliderId::PortraitMotion => self.deform.portrait.motion = v,
             SliderId::Hair(measure) => self.shape_hair(measure, v),
             SliderId::Closet(measure) => self.tailor(measure, v),
+            SliderId::Fitting(m) => self.fit_measure(m, v),
             SliderId::Tint(tint, channel) => self.mix_tint(tint, channel, v),
             SliderId::FaceRealismShading => {
                 self.deform.face_detail.face_realism_shading = v;
@@ -1580,6 +1598,7 @@ impl StudioApp {
                 return;
             }
         }
+        self.guard_fitting();
         self.dirty_character = true;
     }
 
@@ -2854,7 +2873,6 @@ impl StudioApp {
             bust_tail: self.deform.bust_tail,
             bust_asymmetry: self.deform.bust_asymmetry,
             bust_firmness: self.deform.bust_firmness,
-            bust_locked: self.deform.youthful(),
             glute_volume: self.deform.glute_volume,
             glute_lift: self.deform.glute_lift,
             glute_width: self.deform.glute_width,
@@ -2875,6 +2893,8 @@ impl StudioApp {
             face_detail: self.deform.face_detail.clone(),
             finger_curl: self.deform.finger_curl,
             right_hand: self.right_hand,
+            fitting: self.fitting_state(),
+            show_lore: self.show_lore,
             wardrobe: self.deform.wardrobe,
             motif: self.deform.motif,
             design: self.deform.design,
@@ -2887,8 +2907,16 @@ impl StudioApp {
             edit_tips: self.edit_tips,
             edit_dye: self.edit_dye,
             portrait: self.deform.portrait,
-            lip_color_preset: self.lip_color_preset,
-            brow_color_preset: self.brow_color_preset,
+            lip_color_preset: model_io::match_color_preset(
+                &LIP_LIN_PRESETS,
+                self.deform.face_detail.lip_color_linear,
+            )
+            .unwrap_or(u8::MAX),
+            brow_color_preset: model_io::match_color_preset(
+                &BROW_LIN_PRESETS,
+                self.deform.face_detail.brow_color_linear,
+            )
+            .unwrap_or(u8::MAX),
             soft_physics_enabled: self.soft_cfg.enabled,
             physics_motion: self.motion.mode,
             bust_preset: self.deform.bust_preset(),
@@ -2913,13 +2941,22 @@ impl StudioApp {
             soft_jiggle: self.soft_cfg.jiggle_scale,
             hair_style: self.deform.hair_style,
             outfit_style: self.deform.outfit_style,
-            skin_preset: self.skin_preset,
+            skin_preset: model_io::match_color_preset(
+                &SKIN_LIN_PRESETS,
+                self.deform.skin_color_linear,
+            )
+            .unwrap_or(u8::MAX),
             // A colour of its own is none of the five.
-            hair_preset: HAIR_LIN_PRESETS
-                .iter()
-                .position(|c| *c == self.deform.hair_color_linear)
-                .map_or(u8::MAX, |i| i as u8),
-            outfit_preset: self.outfit_preset,
+            hair_preset: model_io::match_color_preset(
+                &HAIR_LIN_PRESETS,
+                self.deform.hair_color_linear,
+            )
+            .unwrap_or(u8::MAX),
+            outfit_preset: model_io::match_color_preset(
+                &OUTFIT_LIN_PRESETS,
+                self.deform.outfit_color_linear,
+            )
+            .unwrap_or(u8::MAX),
             peeler: self.peeler,
             divider: self.divider,
             outline_px: self.outline_px,
@@ -3006,6 +3043,25 @@ impl StudioApp {
             payload.gpu.session.free_texture(TEX_LOADER_EMBLEM);
         }
 
+        let skin_preset =
+            model_io::match_color_preset(&SKIN_LIN_PRESETS, payload.deform.skin_color_linear)
+                .unwrap_or(0);
+        let hair_preset =
+            model_io::match_color_preset(&HAIR_LIN_PRESETS, payload.deform.hair_color_linear)
+                .unwrap_or(0);
+        let outfit_preset =
+            model_io::match_color_preset(&OUTFIT_LIN_PRESETS, payload.deform.outfit_color_linear)
+                .unwrap_or(0);
+        let lip_color_preset = model_io::match_color_preset(
+            &LIP_LIN_PRESETS,
+            payload.deform.face_detail.lip_color_linear,
+        )
+        .unwrap_or(1);
+        let brow_color_preset = model_io::match_color_preset(
+            &BROW_LIN_PRESETS,
+            payload.deform.face_detail.brow_color_linear,
+        )
+        .unwrap_or(0);
         let ipc_rx = payload.ipc_enabled.then(IpcReceiver::spawn_stdin_reader);
         let now = Instant::now();
         let mut app = Self {
@@ -3049,20 +3105,25 @@ impl StudioApp {
             show_grid: true,
             show_xray: false,
             show_tension: false,
-            skin_preset: 0,
-            hair_preset: 0,
-            outfit_preset: 0,
-            lip_color_preset: 1,
+            skin_preset,
+            hair_preset,
+            outfit_preset,
+            lip_color_preset,
             right_hand: false,
+            fitting: Default::default(),
+            show_lore: false,
             edit_tips: false,
             edit_dye: Dye::Top,
-            brow_color_preset: 0,
-            light_azimuth_deg: 32.0,
-            outline_px: 1.15,
+            brow_color_preset,
+            light_azimuth_deg: payload.light_azimuth_deg,
+            outline_px: payload.outline_px,
             peeler: 1.0,
             divider: 0.5,
             last_picked: "—".to_owned(),
-            status_line: "Готово · DX12".to_owned(),
+            status_line: payload.status_line,
+            last_model_dir: payload.last_model_dir,
+            last_model_path: payload.last_model_path,
+            modifiers: winit::keyboard::ModifiersState::empty(),
             active_loader: None,
             forced_loader_shot: None,
             startup_fade: payload.startup_fade,
@@ -3075,7 +3136,7 @@ impl StudioApp {
             assembly: assembly::Assembly::default(),
             causal: payload.causal,
             motion: LiveMotion::default(),
-            soft_cfg: SoftTissuePhysicsConfig::default(),
+            soft_cfg: payload.soft_physics,
             uploaded,
             physics_frozen_for_shot: false,
             capture_plan: None,
@@ -3127,6 +3188,7 @@ impl StudioApp {
         self.telemetry.push_dt(dt);
         self.camera.update(dt);
         self.poll_active_loader();
+        self.poll_print();
 
         let awake = !self.physics_frozen_for_shot
             && (self.smoke_frames.is_none() || self.developer.is_some())
@@ -3781,6 +3843,8 @@ impl ApplicationHandler for StudioApp {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::ModifiersChanged(mods) => self.modifiers = mods.state(),
+            WindowEvent::DroppedFile(path) => self.handle_dropped_file(path),
             // Windows sends a zero client area on minimize. Capture runs
             // keep the original target size throughout the full sequence.
             WindowEvent::Resized(size)
@@ -3819,6 +3883,22 @@ impl ApplicationHandler for StudioApp {
                             if self.screen != AppScreen::StartMenu {
                                 self.apply_action(UiAction::Navigate(AppScreen::StartMenu), 0.0);
                             }
+                        }
+                        KeyCode::KeyS
+                            if !event.repeat
+                                && self.active_loader.is_none()
+                                && self.modifiers.control_key()
+                                && !self.modifiers.alt_key() =>
+                        {
+                            self.prompt_export_model_config();
+                        }
+                        KeyCode::KeyO
+                            if !event.repeat
+                                && self.active_loader.is_none()
+                                && self.modifiers.control_key()
+                                && !self.modifiers.alt_key() =>
+                        {
+                            self.prompt_import_model_config();
                         }
                         KeyCode::Digit1 => self
                             .camera

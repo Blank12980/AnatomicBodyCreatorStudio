@@ -6,8 +6,11 @@ use super::{
 };
 use crate::face_sculpt::FaceLandmarks;
 
+use serde::{Deserialize, Serialize};
+
 /// In-memory L3 controls. Zero leaves the authored head untouched.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PortraitStyle {
     pub compact: f32,
     pub taper: f32,

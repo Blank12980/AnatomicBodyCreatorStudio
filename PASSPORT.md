@@ -16,12 +16,12 @@
 | Графика / Compute | Нативный **DirectX 12** (`windows = "0.62"`, `raw-window-handle = "0.6"`, `ID3D12Device` / `DXGI`) в `studio-rhi-dx12` | Активно (`M0`–`M7`) |
 | Шейдеры | **21 HLSL SM 5.1** шейдер (`48` стадий, `D3DCompile` с O3 и параллельной компиляцией, 4 compute + 17 graphics/post) | Активно (`M0`–`M7`) |
 | Ассеты персонажей | `ABCS` v1 (`assets/characters/female_canon.abcs`, `male_canon.abcs`), 85 deform-костей, real stump caps и `Blink_L/R` | Активно |
-| UI (3D-студия) | 3D-диегетические панели (`studio-ui::diegetic`), чистый Rust-растеризатор `ab_glyph = "0.2.33"` (кириллица), raycast + 3D-кубы акцента | Активно |
+| UI (3D-студия) | 3D-диегетические панели (`studio-ui::diegetic`), чистый Rust-растеризатор `ab_glyph = "0.2.33"` (кириллица), raycast + 3D-кубы акцента, нативные диалоги Windows (`rfd = "0.18"`, `default-features = false`) | Активно |
 | UI (Testbench) | `egui = "0.38.1"` + `egui-winit = "0.38.1"` → адаптер `OverlayDrawBatch` в `studio-rhi-dx12` | Активно (`M0`–`M7`) |
 | Изображения и скриншоты | `image = "0.25.10"` (`png`, `jpeg`, `webp`) | Активно (`M2`, `M5`, `--capture-dir`) |
 | Протокол Testbench ↔ App | JSON-lines IPC (`stdin`/`stdout`, логи строго в `stderr`) + `--override-file` (RON/JSON) | Активно (`M0`–`M7`) |
 | Второй язык / DCC-мост | Python 3.12 через `pyo3 = "0.30.1"` (`CommandQueue` + cdylib `character_studio.pyd`) | Активно (`M7`) |
-| Экспорт | `glTF 2.0 (.glb)` со скелетом и морфами, `VRM 1.0 (.vrm)` с T-позой, выражениями и пружинами, со строгой валидацией | Активно (`M6`) |
+| Экспорт | Конфигурация студии `.json` (`anatomic-studio-model` v1), `glTF 2.0 (.glb)` со скелетом и морфами, `VRM 1.0 (.vrm)` с T-позой, выражениями и пружинами, со строгой валидацией | Активно (`M6`) |
 
 ## Структура репозитория
 
@@ -31,7 +31,7 @@
 ├── .gitignore                 # Исключения /dev/, локальных AI-файлов, target/, Python-артефактов
 ├── Cargo.toml                 # Корневой workspace (12 крейтов + studio-testbench)
 ├── assets/
-│   ├── characters/            # Скульпт-модели Blender: female_canon.abcs, male_canon.abcs (ABCS v1)
+│   ├── characters/            # Базы ABCS v1, каталоги *.linea, вставки *.atlas и встраиваемая таблица lore.json
 │   ├── wardrobe/              # Библиотеки LINEA для Blender 5.3, каталог, рендеры и UV-шаблоны
 │   └── testbench/
 │       ├── mvp_stages.ron     # Единый реестр этапов M0..M7, требований, проверок и Blender MCP
@@ -45,7 +45,7 @@
 │   │                          #     couture/closet (каталог одежды), hair (конструктор причёсок), bust (правила формы груди), stump (культи),
 │   │                          #     guard (руки снаружи тела и одежды), figure (модель для GLB и VRM). Подробно — в ARCHITECTURE.md
 │   ├── studio-physics/        # L1: XpbdSoftBodySolver, AnatomicalSoftBodySolver, hair::HairSolver (пряди ABCS со столкновениями)
-│   ├── studio-io/             # L1: image_loader, glTF 2.0 / VRM 1.0 экспорт/валидатор, signoff/Markdown
+│   ├── studio-io/             # L1: model_config (JSON v1 + PNG prints), image_loader, glTF 2.0 / VRM 1.0 экспорт/валидатор, signoff/Markdown
 │   ├── studio-rhi/            # L2: изоляция GPU (slotmap IDs, OverlayDrawBatch, DiegeticPanelQuad, RenderGraphBuilder)
 │   ├── studio-rhi-dx12/       # L2: единственный нативный DX12 бэкенд (G-buffer MRT, GTAO, SSR, OIDN, TAA/SMAA/FXAA, DOF, Karis Bloom, AgX, PMREM, 3D UI, Picking, Compute)
 │   ├── studio-render/         # L2: Orbit/Ortho камеры, procedural_textures (PMREM/Sobel), scene_mesh, 21 HLSL SM 5.1 шейдер, графы M0..M7
@@ -54,9 +54,9 @@
 │   └── studio-app/            # L3: нативная 3D-студия DX12 (без egui/wgpu, .abcs, 3D-панели, async boot loader + fade-out, --capture-dir, IPC), motion/ (походка, поворот, мимика)
 ├── tools/
 │   ├── studio-testbench/      # Внешний контроллер запуска studio-app, подмены данных и QA (DX12 UI-only + CLI)
-│   └── wardrobe/              # Проверка библиотек LINEA в фоновом Blender
+│   └── wardrobe/              # Проверка и сборка геометрии LINEA и ATLAS в фоновом Blender
 ├── docs/
-│   ├── LINEA.md               # Примерка и настройка одежды LINEA в Blender
+│   ├── LINEA.md               # Примерка LINEA в DX12 и Blender, настройки ATLAS
 │   └── MVP_TESTBENCH.md       # Руководство по этапам M0..M7 и двухпроцессному Testbench
 ├── ARCHITECTURE.md            # Архитектура системы, DX12-конвейер и слои L1→L2→L3
 ├── CHANGELOG.md               # Журнал изменений
@@ -66,6 +66,16 @@
 ```
 
 ## Канонические команды проверки и запуска
+
+Студия читает подготовленные файлы из `assets/characters`. Для обычной сборки и тестов Blender не требуется. При правке исходников пересобирайте модели из корня репозитория. Флаг `--linea` использует обе библиотеки из `assets/wardrobe`. Флаг `--atlas` принимает путь к исходной паре манекенов ATLAS 04, которую автор модели предоставляет отдельно. Каждый флаг обновляет оба файла своей группы.
+
+```powershell
+$blender = "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"
+& $blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tools/wardrobe/compile_meshes.py -- --linea
+& $blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tools/wardrobe/compile_meshes.py -- --atlas "C:\Models\Atlas_Pair.blend"
+cargo test -p studio-anatomy -p studio-app -p studio-ui -p studio-io linea
+cargo test -p studio-app motion::tissue
+```
 
 Проверка [библиотек LINEA](docs/LINEA.md) выполняется отдельно от Rust CI. Нужен Blender 5.3 с его встроенным Python. Для каждой посадки проверяются коллекции, материалы, привязки отделки, коллайдеры, пересечения с телом и 113 пар вещей в покое. Файлы остаются без изменений.
 
@@ -102,6 +112,7 @@ cargo build -p studio-py --features extension-module
 
 # Автономный запуск 3D-студии (DX12 Native), smoke-тест с debug layer и захват 78 скриншотов
 cargo run -p studio-app
+cargo run -p studio-app -- --model path/to/character.json  # Открыть сохранённую конфигурацию .json
 $env:STUDIO_DX12_DEBUG='1'; cargo run -p studio-app -- --smoke-frames 15
 cargo run -p studio-app -- --capture-dir dev/dx12_shots  # 31–34 Standard, 35–36 Ultra, 37 выбор базы, 38–43 портреты Ultra с волосами и мимикой, 44–48 виды «Астры», 49–50 редактор и пресеты, 51–56 стилизация лица, 57–66 сборка «Камелии», кисти и рисунки глаз, 67–74 овал лица, фигура в анфас и профиль, бег, портрет, A-поза и прыжок, 75–78 поворот лица, профиль с волосами, панель стилизации и мимика, Camellia.glb
 cargo run --release -p studio-app -- --look-sheet dev/looks --look peony  # Персонаж: 16 ракурсов, GLB и VRM, затем 19 снимков интерфейса; без --look четыре рисованных образа, --view face оставляет один ракурс

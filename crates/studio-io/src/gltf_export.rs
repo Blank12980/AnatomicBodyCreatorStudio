@@ -2,6 +2,51 @@ mod assembly;
 mod avatar;
 mod bake;
 mod figure;
+
+#[test]
+fn linea_and_atlas_survive_rigged_exports_only_when_visible() {
+    use studio_anatomy::{
+        blender_asset::{
+            figure::{Avatar, Figure},
+            linea::Slot,
+        },
+        CausalDeformParams, SculptedCharacterAsset,
+    };
+    use studio_schema::MeshDetailLevel;
+    let asset = SculptedCharacterAsset::load_studio(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/characters/male_canon.abcs"),
+    )
+    .unwrap();
+    let mut p = CausalDeformParams::default();
+    p.design.adult = true;
+    p.hair_style = 0;
+    p.choose_outfit(CausalDeformParams::LINEA);
+    p.linea.look.set(Slot::Top, 22);
+    p.linea.anatomy.enabled = true;
+    for visible in [false, true] {
+        p.linea
+            .look
+            .set(Slot::Underwear, if visible { 0 } else { 37 });
+        let figure = Figure::build(&asset, &p, MeshDetailLevel::Draft);
+        let avatar = Avatar::build(&asset, &p, MeshDetailLevel::Draft);
+        for f in [&figure, &avatar.figure] {
+            assert!(f.meshes.iter().any(|m| m.name.contains("LINEA")));
+            assert_eq!(
+                f.meshes.iter().any(|m| m.name.contains("ATLAS 04")),
+                visible
+            );
+        }
+        for bytes in [
+            figure::figure_bytes(&figure).unwrap(),
+            avatar::avatar_bytes(&avatar, &VrmMetadata::default()).unwrap(),
+        ] {
+            let (json, bin) = parse_glb_chunks(&bytes).unwrap();
+            assert!(!bin.is_empty());
+            assert!(json["skins"][0]["joints"].as_array().unwrap().len() > 50);
+        }
+    }
+}
 pub use assembly::export_assembly_to_path;
 pub use avatar::{export_avatar_to_path, AvatarReport};
 pub use figure::{export_figure_to_path, FigureReport};

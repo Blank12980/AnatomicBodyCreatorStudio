@@ -1,8 +1,9 @@
 //! Editable assembly over the existing skeleton. Ids are shared between
 //! picking, posed geometry, the inspector and labelled glTF nodes.
 use super::CausalDeformParams;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Motif {
     #[default]
     Blossom,
@@ -237,7 +238,7 @@ pub fn slot(id: u32) -> Option<(&'static str, &'static str)> {
     Some(item)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Inlay {
     #[default]
     Jade,
@@ -257,7 +258,8 @@ impl Inlay {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Hand {
     pub rings: [bool; 5],
     pub second: bool,
@@ -290,7 +292,8 @@ impl Hand {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Wardrobe {
     /// Separates worn over an existing base outfit. The full Astra option
     /// supplies all seven slots even when no extra pieces have been selected.
@@ -392,7 +395,7 @@ impl CausalDeformParams {
         // A full costume splits into separates over its own base layer. They
         // are not cut to go over the clothes of the closet.
         let base = |painted| if painted { 1 } else { Self::BLACK_UNDERWEAR };
-        if self.outfit_style == Self::CLOSET {
+        if matches!(self.outfit_style, Self::CLOSET | Self::LINEA) {
             self.outfit_style = base(self.wardrobe.painted);
         }
         if matches!(self.outfit_style, Self::ASTRA | Self::COUTURE) {

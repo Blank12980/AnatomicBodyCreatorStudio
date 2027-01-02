@@ -857,6 +857,15 @@ impl CausalDeformParams {
             head_pitch_deg: 0.0,
             head_roll_deg: 0.0,
             torso_lean_deg: 0.0,
+            linea: super::linea::Fitting {
+                look: super::linea::Look {
+                    pull: 0.,
+                    ..self.linea.look
+                },
+                offsets: Default::default(),
+                cloth: Vec3::ZERO,
+                ..self.linea.clone()
+            },
             soft_offsets: SoftTissueFrameOffsets::default(),
             action: ActionPose::default(),
             reach: Default::default(),
@@ -886,6 +895,14 @@ impl CausalDeformParams {
             motif: Default::default(),
             hair_style: 0,
             hair: plain.hair,
+            linea: super::linea::Fitting {
+                look: super::linea::Look {
+                    pull: 0.,
+                    tint: Default::default(),
+                    ..self.linea.look
+                },
+                ..Default::default()
+            },
             design: Design {
                 drawn: self.design.drawn,
                 adult: self.design.adult,

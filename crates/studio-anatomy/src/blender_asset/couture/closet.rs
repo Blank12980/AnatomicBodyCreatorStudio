@@ -8,6 +8,7 @@ use super::super::hair::{HairDesign, Haircut};
 use super::super::{fnv1a_f32, joined, CausalDeformParams, EvaluatedSculptedSubmesh};
 use super::{Vec2, Vec3};
 use pattern::Garment;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod cut;
@@ -35,7 +36,7 @@ pub(in crate::blender_asset) use suit::suit;
 macro_rules! rack {
     ($(#[$doc:meta])* $name:ident { $first:ident, $($item:ident),+ $(,)? }) => {
         $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
         #[repr(u8)]
         pub enum $name {
             #[default]
@@ -141,7 +142,8 @@ impl Bottom {
 
 /// What hangs on the figure. Sliders count from the designed cut: zero is the
 /// garment as it comes from the hanger.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Closet {
     pub top: Top,
     pub bottom: Bottom,

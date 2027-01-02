@@ -17,6 +17,7 @@ use studio_anatomy::blender_asset::couture::closet::{Closet, Dye, Outfit};
 use studio_anatomy::blender_asset::couture::{Design, Pattern, Scheme, Teeth};
 use studio_anatomy::blender_asset::hair::{Back, Bangs, HairDesign, Haircut, Sides};
 mod developer;
+pub mod fitting;
 mod gallery;
 mod sculpt;
 mod styling;
@@ -29,6 +30,7 @@ const TEX_TOP: u64 = 103;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SliderId {
+    Fitting(fitting::Measure),
     HeightDelta,
     ShoulderWidth,
     RibcageWidth,
@@ -194,6 +196,7 @@ pub enum RegionPreset {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiAction {
+    Fitting(fitting::Choice),
     Navigate(AppScreen),
     SelectSettingsTab(SettingsTab),
     SelectWorkspaceTab(WorkspaceLayerTab),
@@ -295,6 +298,9 @@ pub enum UiAction {
     TriggerPhysicsImpulse,
     ApplyPreset(&'static str),
     ResetCharacter,
+    ShowLore(bool),
+    ExportModelConfig,
+    ImportModelConfig,
     ExportGlb,
     ExportVrm,
     SetSlider(SliderId, f32, f32), // (id, min, max)
@@ -320,6 +326,7 @@ pub struct InteractivePanel {
 #[derive(Clone, Debug)]
 pub struct DiegeticSnapshot {
     pub screen: AppScreen,
+    pub show_lore: bool,
     pub settings_tab: SettingsTab,
     pub workspace_tab: WorkspaceLayerTab,
     pub workspace_sub_tab: u8,
@@ -396,8 +403,6 @@ pub struct DiegeticSnapshot {
     pub bust_tail: f32,
     pub bust_asymmetry: f32,
     pub bust_firmness: f32,
-    /// The look keeps a fixed chest, so the section offers no controls.
-    pub bust_locked: bool,
     pub glute_volume: f32,
     pub glute_lift: f32,
     pub glute_width: f32,
@@ -426,6 +431,7 @@ pub struct DiegeticSnapshot {
     /// Linear, like every colour of a design.
     pub hair_color: [f32; 3],
     pub closet: Closet,
+    pub fitting: fitting::State,
     /// The designer mixes the colour of the ends instead of the main one.
     pub edit_tips: bool,
     /// The colour of the closet that is being mixed.
@@ -1393,6 +1399,14 @@ pub fn compute_diegetic_fingerprints(s: &DiegeticSnapshot) -> [u64; 4] {
     }
 
     // TEX_MAIN (StartMenu, Settings, Presets, About)
+    if s.screen == AppScreen::Presets {
+        fnv_mix(&mut main_h, u64::from(s.show_lore));
+    }
+    if matches!(s.screen, AppScreen::Settings | AppScreen::Presets) {
+        for b in s.status_line.bytes() {
+            fnv_mix(&mut main_h, u64::from(b));
+        }
+    }
     fnv_mix(&mut main_h, s.settings_tab as u64);
     fnv_mix(&mut main_h, s.view_mode as u64);
     fnv_mix(&mut main_h, s.quality as u64);
@@ -1503,7 +1517,6 @@ pub fn compute_diegetic_fingerprints(s: &DiegeticSnapshot) -> [u64; 4] {
         s.bust_tail,
         s.bust_asymmetry,
         s.bust_firmness,
-        f32::from(s.bust_locked),
         s.glute_volume,
         s.glute_lift,
         s.glute_width,
@@ -1531,6 +1544,7 @@ pub fn compute_diegetic_fingerprints(s: &DiegeticSnapshot) -> [u64; 4] {
     }
     fnv_mix(&mut left_h, u64::from(s.hair_style));
     fnv_mix(&mut left_h, u64::from(s.outfit_style));
+    s.fitting.mix(&mut left_h);
     fnv_mix(&mut left_h, u64::from(s.skin_preset));
     fnv_mix(&mut left_h, u64::from(s.hair_preset));
     fnv_mix(&mut left_h, u64::from(s.outfit_preset));
@@ -2355,6 +2369,47 @@ pub fn build_diegetic_ui(
                         snap.gender == CharacterGender::Male,
                         UiAction::SelectGender(CharacterGender::Male),
                     );
+                    pb.text(
+                        [28.0, 440.0],
+                        18.0,
+                        CanvasFont::Bold,
+                        tr(
+                            lang,
+                            "Конфигурация модели (.json)",
+                            "Model Configuration (.json)",
+                        ),
+                        pal.text,
+                    );
+                    pb.button(
+                        [28.0, 474.0, 370.0, 52.0],
+                        tr(lang, "Сохранить модель (.json)", "Export Model (.json)"),
+                        false,
+                        UiAction::ExportModelConfig,
+                    );
+                    pb.button(
+                        [416.0, 474.0, 374.0, 52.0],
+                        tr(lang, "Загрузить модель (.json)", "Import Model (.json)"),
+                        false,
+                        UiAction::ImportModelConfig,
+                    );
+                    pb.text(
+                        [28.0, 544.0],
+                        13.5,
+                        CanvasFont::Regular,
+                        tr(
+                            lang,
+                            "L1/L2/L3, лицо, волосы, одежда, физика и стиль · можно перетащить .json в окно",
+                            "L1/L2/L3, face, hair, outfits, physics & style · drag-and-drop .json onto window",
+                        ),
+                        pal.muted,
+                    );
+                    pb.text(
+                        [28.0, 582.0],
+                        13.5,
+                        CanvasFont::Mono,
+                        &snap.status_line,
+                        pal.accent,
+                    );
                 }
                 SettingsTab::LanguageSystem => {
                     pb.text(
@@ -2669,7 +2724,7 @@ pub fn build_diegetic_ui(
                     offset_xy: [0.92 * spread, -0.05],
                     yaw_rel_deg: -16.0,
                     pitch_rel_deg: 0.0,
-                    size_m: [0.52, 0.94],
+                    size_m: [0.52, 0.98],
                 },
             );
             let m_top = panel_model_cam_rel(
@@ -2746,7 +2801,7 @@ pub fn build_diegetic_ui(
             }
 
             let sub = snap.workspace_sub_tab.min(match snap.workspace_tab {
-                WorkspaceLayerTab::L3Appearance => CLOSET_PAGE,
+                WorkspaceLayerTab::L3Appearance => fitting::ATLAS_PAGE,
                 WorkspaceLayerTab::Face => 6,
                 WorkspaceLayerTab::L2Muscles => 2,
                 _ => 1,
@@ -4171,7 +4226,7 @@ pub fn build_diegetic_ui(
                 2,
                 TEX_RIGHT,
                 420,
-                770,
+                816,
                 fonts,
                 &pal,
                 snap.hovered_hit,
@@ -4331,38 +4386,50 @@ pub fn build_diegetic_ui(
                 [22.0, 472.0],
                 13.5,
                 CanvasFont::Bold,
-                tr(lang, "Экспорт и сброс", "Export & Reset"),
+                tr(lang, "Модель и экспорт", "Model & Export"),
                 pal.muted,
             );
             pr.button(
-                [22.0, 496.0, 182.0, 40.0],
+                [22.0, 494.0, 182.0, 38.0],
+                tr(lang, "Сохранить .json", "Export .json"),
+                false,
+                UiAction::ExportModelConfig,
+            );
+            pr.button(
+                [216.0, 494.0, 182.0, 38.0],
+                tr(lang, "Загрузить .json", "Import .json"),
+                false,
+                UiAction::ImportModelConfig,
+            );
+            pr.button(
+                [22.0, 538.0, 182.0, 38.0],
                 tr(lang, "Экспорт GLB", "Export GLB"),
                 false,
                 UiAction::ExportGlb,
             );
             pr.button(
-                [216.0, 496.0, 182.0, 40.0],
+                [216.0, 538.0, 182.0, 38.0],
                 tr(lang, "Экспорт VRM", "Export VRM"),
                 false,
                 UiAction::ExportVrm,
             );
             pr.button(
-                [22.0, 544.0, 182.0, 38.0],
+                [22.0, 582.0, 182.0, 38.0],
                 tr(lang, "Сброс", "Reset"),
                 false,
                 UiAction::ResetCharacter,
             );
             pr.button(
-                [216.0, 544.0, 182.0, 38.0],
+                [216.0, 582.0, 182.0, 38.0],
                 tr(lang, "Настройки", "Settings"),
                 false,
                 UiAction::Navigate(AppScreen::Settings),
             );
 
             // Picking + Perf HUD Sparkline + status readout
-            pr.fill_rounded_rect(22.0, 594.0, 376.0, 152.0, 10.0, [0, 0, 0, 68]);
+            pr.fill_rounded_rect(22.0, 632.0, 376.0, 154.0, 10.0, [0, 0, 0, 68]);
             pr.text(
-                [36.0, 606.0],
+                [36.0, 644.0],
                 12.5,
                 CanvasFont::Mono,
                 &if snap.show_tension {
@@ -4379,7 +4446,7 @@ pub fn build_diegetic_ui(
                 pal.text,
             );
             pr.text(
-                [36.0, 628.0],
+                [36.0, 666.0],
                 12.5,
                 CanvasFont::Mono,
                 &format!(
@@ -4392,7 +4459,7 @@ pub fn build_diegetic_ui(
                 pal.muted,
             );
             pr.text(
-                [36.0, 650.0],
+                [36.0, 688.0],
                 12.5,
                 CanvasFont::Mono,
                 &format!(
@@ -4415,19 +4482,19 @@ pub fn build_diegetic_ui(
                 .enumerate()
                 {
                     let x = 36.0 + i as f32 * 116.0;
-                    pr.fill_rounded_rect(x, 683.0, 12.0, 12.0, 6.0, color);
-                    pr.text([x + 20.0, 679.0], 15.0, CanvasFont::Bold, txt, pal.text);
+                    pr.fill_rounded_rect(x, 721.0, 12.0, 12.0, 6.0, color);
+                    pr.text([x + 20.0, 717.0], 15.0, CanvasFont::Bold, txt, pal.text);
                 }
             } else {
                 pr.sparkline(
-                    [36.0, 676.0, 348.0, 38.0],
+                    [36.0, 714.0, 348.0, 38.0],
                     &snap.fps_history,
                     pal.accent,
                     [pal.border[0], pal.border[1], pal.border[2], 32],
                 );
             }
             pr.text(
-                [36.0, 720.0],
+                [36.0, 758.0],
                 12.0,
                 CanvasFont::Regular,
                 &snap.status_line,
@@ -4633,7 +4700,6 @@ mod tests {
             bust_tail: 0.35,
             bust_asymmetry: 0.0,
             bust_firmness: 0.0,
-            bust_locked: false,
             glute_volume: 0.0,
             glute_lift: 0.0,
             glute_width: 0.0,
@@ -4658,6 +4724,8 @@ mod tests {
             hair: HairDesign::default(),
             hair_color: [0.012, 0.016, 0.034],
             closet: Closet::default(),
+            fitting: Default::default(),
+            show_lore: false,
             edit_tips: false,
             edit_dye: Dye::Top,
             finger_curl: [0.; 2],
@@ -4856,7 +4924,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_chest_shows_a_note_instead_of_controls() {
+    fn bust_controls_are_available_in_both_languages() {
         let fonts = StudioFontSet::load_system();
         let mut s = sample_snap();
         s.workspace_tab = WorkspaceLayerTab::L2Muscles;
@@ -4879,10 +4947,7 @@ mod tests {
         };
         for lang in [UiLanguage::Ru, UiLanguage::En] {
             s.language = lang;
-            s.bust_locked = false;
             assert_eq!(count(&s), 10 + 3 + 2 + 3);
-            s.bust_locked = true;
-            assert_eq!(count(&s), 0);
         }
     }
 
@@ -4920,6 +4985,42 @@ mod tests {
             }
         }
         all
+    }
+
+    #[test]
+    fn linea_and_atlas_pages_show_only_available_actions() {
+        use fitting::{Choice, Measure, ATLAS_PAGE, LINEA_PAGE};
+        use studio_anatomy::blender_asset::linea::{Look, Slot};
+        let fonts = StudioFontSet::load_system();
+        for mut s in appearance_snaps() {
+            s.workspace_sub_tab = LINEA_PAGE;
+            s.outfit_style = CausalDeformParams::LINEA;
+            s.fitting.look = Look::casual();
+            let has = |s: &DiegeticSnapshot, action| {
+                page_hits(s, &fonts).iter().any(|h| h.action == action)
+            };
+            let hits = page_hits(&s, &fonts);
+            for slot in Slot::ALL {
+                for next in [false, true] {
+                    assert!(hits
+                        .iter()
+                        .any(|h| h.action == UiAction::Fitting(Choice::Next(slot, next))));
+                }
+            }
+            assert!(has(
+                &s,
+                UiAction::SetSlider(SliderId::Fitting(Measure::Pull), 0., 1.)
+            ));
+            assert!(has(&s, UiAction::SelectSubTab(ATLAS_PAGE)));
+            s.workspace_sub_tab = ATLAS_PAGE;
+            assert!(has(&s, UiAction::Fitting(Choice::Enable)));
+            s.fitting.anatomy.enabled = true;
+            assert!(has(&s, UiAction::Fitting(Choice::Disable)));
+            assert!(has(
+                &s,
+                UiAction::SetSlider(SliderId::Fitting(Measure::Influence), 0., 1.)
+            ));
+        }
     }
 
     #[test]
@@ -5126,7 +5227,6 @@ mod tests {
         let mut s = DiegeticSnapshot {
             workspace_tab: WorkspaceLayerTab::L2Muscles,
             workspace_sub_tab: 2,
-            bust_locked: false,
             glute_volume: 0.9,
             ..sample_snap()
         };
@@ -5145,13 +5245,8 @@ mod tests {
             SliderId::GluteFold,
         ];
         assert!(all.iter().all(|&id| most(&s, id) >= Some(1.0)));
-        s.bust_locked = true;
-        let [volume, width, finer] = CausalDeformParams::SLIGHT_SEAT;
-        for (id, high) in all.into_iter().zip([volume, width, finer, finer]) {
-            assert_eq!(most(&s, id), Some(high), "{id:?}");
-        }
         // Only her chest has a ridge that runs to the armpit.
-        (s.bust_locked, s.workspace_sub_tab) = (false, 0);
+        s.workspace_sub_tab = 0;
         for gender in [CharacterGender::Female, CharacterGender::Male] {
             s.gender = gender;
             let female = gender == CharacterGender::Female;
@@ -5286,6 +5381,7 @@ mod tests {
                 assert!(has(UiAction::ApplyPreset(id)), "{id}");
             }
             assert!(has(UiAction::ResetCharacter));
+            assert!(has(UiAction::ShowLore(true)));
             for (i, h) in hits.iter().enumerate() {
                 assert!(h.uv_max[0] < 1. && h.uv_max[1] < 1.);
                 assert!(hits[..i]
@@ -5293,6 +5389,25 @@ mod tests {
                     .all(|b| (0..2)
                         .any(|k| h.uv_max[k] <= b.uv_min[k] || b.uv_max[k] <= h.uv_min[k])));
             }
+        }
+    }
+
+    #[test]
+    fn lore_is_a_read_only_view_with_a_way_back_in_both_languages() {
+        let fonts = StudioFontSet::load_system();
+        for language in [UiLanguage::Ru, UiLanguage::En] {
+            let mut s = DiegeticSnapshot {
+                screen: AppScreen::Presets,
+                language,
+                ..sample_snap()
+            };
+            let gallery = compute_diegetic_fingerprints(&s);
+            s.show_lore = true;
+            assert_ne!(gallery[0], compute_diegetic_fingerprints(&s)[0]);
+            let frame = build_diegetic_ui(&s, Vec3::Z * 1.5, Vec3::ZERO, 1.6, &fonts, 0);
+            let hits = &frame.panels[0].hits;
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].action, UiAction::ShowLore(false));
         }
     }
 
@@ -5584,6 +5699,83 @@ mod tests {
         };
         assert_eq!(height(1.680), height(1.6815));
         assert_ne!(height(1.68)[1], height(1.69)[1]);
+    }
+
+    #[test]
+    fn model_config_buttons_have_clean_layout_and_status_dirties_settings_and_presets() {
+        let fonts = StudioFontSet::load_system();
+        let mut s = sample_snap();
+        for lang in [UiLanguage::Ru, UiLanguage::En] {
+            s.language = lang;
+
+            // Workspace right panel
+            s.screen = AppScreen::Workspace;
+            let ws = build_diegetic_ui(&s, Vec3::Z * 3.0, Vec3::ZERO, 1.6, &fonts, 0);
+            let right_hits = &ws.panels.iter().find(|p| p.id == 2).unwrap().hits;
+            assert!(right_hits
+                .iter()
+                .any(|h| h.action == UiAction::ExportModelConfig));
+            assert!(right_hits
+                .iter()
+                .any(|h| h.action == UiAction::ImportModelConfig));
+            for (i, h) in right_hits.iter().enumerate() {
+                assert!(h.uv_max[0] < 1.0 && h.uv_max[1] < 1.0);
+                assert!(right_hits[..i]
+                    .iter()
+                    .all(|b| (0..2)
+                        .any(|k| h.uv_max[k] <= b.uv_min[k] || b.uv_max[k] <= h.uv_min[k])));
+            }
+
+            // Settings -> ExportScripts
+            s.screen = AppScreen::Settings;
+            s.settings_tab = SettingsTab::ExportScripts;
+            let st = build_diegetic_ui(&s, Vec3::Z * 3.0, Vec3::ZERO, 1.6, &fonts, 0);
+            let st_hits = &st.panels.iter().find(|p| p.id == 1).unwrap().hits;
+            assert!(st_hits
+                .iter()
+                .any(|h| h.action == UiAction::ExportModelConfig));
+            assert!(st_hits
+                .iter()
+                .any(|h| h.action == UiAction::ImportModelConfig));
+            for (i, h) in st_hits.iter().enumerate() {
+                assert!(h.uv_max[0] < 1.0 && h.uv_max[1] < 1.0);
+                assert!(st_hits[..i]
+                    .iter()
+                    .all(|b| (0..2)
+                        .any(|k| h.uv_max[k] <= b.uv_min[k] || b.uv_max[k] <= h.uv_min[k])));
+            }
+
+            // Presets gallery
+            s.screen = AppScreen::Presets;
+            s.show_lore = false;
+            let pr = build_diegetic_ui(&s, Vec3::Z * 3.0, Vec3::ZERO, 1.6, &fonts, 0);
+            let pr_hits = &pr.panels.iter().find(|p| p.id == 1).unwrap().hits;
+            assert!(pr_hits
+                .iter()
+                .any(|h| h.action == UiAction::ImportModelConfig));
+            for (i, h) in pr_hits.iter().enumerate() {
+                assert!(h.uv_max[0] < 1.0 && h.uv_max[1] < 1.0);
+                assert!(pr_hits[..i]
+                    .iter()
+                    .all(|b| (0..2)
+                        .any(|k| h.uv_max[k] <= b.uv_min[k] || b.uv_max[k] <= h.uv_min[k])));
+            }
+        }
+
+        // Status line dirties main_h on Settings & Presets, not on StartMenu.
+        let mut s = sample_snap();
+        for (screen, should_dirty) in [
+            (AppScreen::StartMenu, false),
+            (AppScreen::Settings, true),
+            (AppScreen::Presets, true),
+        ] {
+            s.screen = screen;
+            s.status_line = "Alpha".to_owned();
+            let before = compute_diegetic_fingerprints(&s)[0];
+            s.status_line = "Beta".to_owned();
+            let after = compute_diegetic_fingerprints(&s)[0];
+            assert_eq!(before != after, should_dirty, "{screen:?}");
+        }
     }
 
     #[test]

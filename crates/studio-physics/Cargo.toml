@@ -13,4 +13,5 @@ studio-math.workspace = true
 studio-schema.workspace = true
 studio-rig.workspace = true
 studio-anatomy.workspace = true
+serde.workspace = true
 thiserror.workspace = true

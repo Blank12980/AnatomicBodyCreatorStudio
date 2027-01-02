@@ -443,9 +443,7 @@ impl Canon {
 impl super::CausalDeformParams {
     /// How strongly bones and muscles show through the skin.
     pub(super) fn definition(&self) -> [f32; 2] {
-        // The illustrated characters are drawn with calmer bodies.
-        let calm = if self.youthful() { 0.5 } else { 1.0 };
-        let lean = calm * (1.0 - 0.7 * self.body_fat);
+        let lean = 1.0 - 0.7 * self.body_fat;
         [
             lean.clamp(0.2, 1.4),
             (lean * (1.0 + 1.3 * self.muscle_mass)).clamp(0.15, 2.4),

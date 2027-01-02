@@ -113,7 +113,6 @@ fn everyday_characters_are_adults_with_a_look_of_their_own() {
         .collect();
     for (i, (kind, p)) in all.iter().enumerate() {
         let who = format!("{kind:?}");
-        assert!(!p.youthful(), "{who}: the figure stays adult and editable");
         assert_eq!(p.closet(), Some(&Closet::outfit(*kind)));
         assert!(p.design.adult && p.hair_design() == p.hair);
         let ch = draft(asset, p);
@@ -283,7 +282,7 @@ fn every_top_combines_with_every_bottom_shoe_and_hat() {
                         "{who} {seen:?}"
                     );
                     expected.retain(|id| !seen.contains(id) && !hidden(id));
-                    assert_eq!(expected, [], "{who} {seen:?}");
+                    assert!(expected.is_empty(), "{who} {seen:?} missing {expected:?}");
                 }
             });
         }

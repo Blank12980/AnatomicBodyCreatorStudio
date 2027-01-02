@@ -291,7 +291,7 @@ impl SculptedCharacterAsset {
     /// only the pose changes. None for a figure without hair.
     #[must_use]
     pub fn coiffure(&self, p: &CausalDeformParams) -> Option<Coiffure> {
-        let figure = p.resolved(self.gender == CharacterGender::Female);
+        let figure = p.resolved();
         Some(Coiffure {
             tress: self.tress(p)?,
             room: self.room(&figure),
@@ -301,7 +301,7 @@ impl SculptedCharacterAsset {
     /// The same, unless something of it still has to be made.
     #[must_use]
     pub fn known_coiffure(&self, p: &CausalDeformParams) -> Option<Coiffure> {
-        let figure = p.resolved(self.gender == CharacterGender::Female);
+        let figure = p.resolved();
         Some(Coiffure {
             tress: self.tresses.cut.find(&p.cut_key()?)?,
             room: self.known_room(&figure)?,

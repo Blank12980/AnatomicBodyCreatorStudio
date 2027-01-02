@@ -145,8 +145,7 @@ impl StudioApp {
         }
     }
 
-    /// The drawn iris shows every motif. The modelled one needs `petals` for
-    /// it, which at the same time marks the blossom of the youthful looks.
+    /// The drawn iris shows every motif. The modelled one needs `petals` for it.
     pub(super) fn choose_motif(&mut self, motif: Motif) {
         self.deform.motif = motif;
         let petals = &mut self.deform.portrait.petals;
@@ -191,6 +190,95 @@ mod tests {
     use studio_ui::{SliderId, UiAction};
 
     const OWN: u8 = CausalDeformParams::DESIGNED_HAIR;
+
+    #[test]
+    fn linea_edit_and_atlas_toggle_are_independent_and_reversible() {
+        use studio_anatomy::blender_asset::linea::Slot;
+        use studio_ui::diegetic::fitting::{Choice, ATLAS_PAGE, LINEA_PAGE};
+        let mut desk = Desk::new();
+        desk.0.deform = super::super::studio_model(CharacterGender::Female);
+        desk.press(UiAction::SelectWorkspaceTab(
+            WorkspaceLayerTab::L3Appearance,
+        ));
+        desk.press(UiAction::SelectSubTab(LINEA_PAGE));
+        let fit = UiAction::Fitting;
+        let p = desk.press(fit(Choice::Casual));
+        assert_eq!(p.linea.look.item(Slot::Top), 22);
+        let p = desk.press(fit(Choice::Next(Slot::Top, true)));
+        assert_eq!(p.linea.look.item(Slot::Top), 23);
+        assert_eq!(p.linea.look.item(Slot::Shorts), 9);
+        assert!(!desk.press(fit(Choice::Enable)).atlas_visible());
+        desk.press(UiAction::SelectSubTab(ATLAS_PAGE));
+        assert!(desk.press(fit(Choice::Enable)).atlas_visible());
+        let p = desk.press(fit(Choice::Disable));
+        assert!(!p.atlas_visible());
+        assert_eq!(p.outfit_style, CausalDeformParams::LINEA);
+        assert_eq!(p.linea.look.item(Slot::Top), 23);
+        desk.0.deform.head_size = 0.20;
+        assert!(desk.press(fit(Choice::Enable)).atlas_visible());
+    }
+
+    #[test]
+    fn atlas_preview_accepts_every_look_and_restores_previous_outfit() {
+        use studio_anatomy::blender_asset::atelier::Garment;
+        use studio_ui::diegetic::fitting::{Choice, ATLAS_PAGE};
+        let mut desk = Desk::new();
+        desk.0.deform = super::super::studio_model(CharacterGender::Female);
+        desk.press(UiAction::SelectWorkspaceTab(
+            WorkspaceLayerTab::L3Appearance,
+        ));
+        desk.press(UiAction::ToggleGarment(Garment::Hat));
+        let costume = desk.0.deform.wardrobe;
+        let style = desk.0.deform.outfit_style;
+        assert!(costume.pieces.contains(&true));
+        desk.press(UiAction::SelectSubTab(ATLAS_PAGE));
+        let p = desk.press(UiAction::Fitting(Choice::Enable));
+        assert!(p.atlas_visible());
+        assert_eq!(p.wardrobe.pieces, [false; 7]);
+        desk.0.deform.design.drawn = true;
+        desk.0.deform.head_size = 0.20;
+        desk.0.guard_fitting();
+        assert!(desk.0.deform.atlas_visible());
+        let restored = desk.press(UiAction::Fitting(Choice::Disable));
+        assert_eq!(restored.outfit_style, style);
+        assert_eq!(restored.wardrobe, costume);
+
+        desk.press(UiAction::SelectSubTab(
+            studio_ui::diegetic::fitting::LINEA_PAGE,
+        ));
+        let original = desk.press(UiAction::Fitting(Choice::Casual)).clone();
+        desk.press(UiAction::SelectSubTab(ATLAS_PAGE));
+        assert!(desk
+            .press(UiAction::Fitting(Choice::Enable))
+            .atlas_visible());
+        desk.press(UiAction::Fitting(Choice::Disable));
+        assert_eq!(desk.0.deform.outfit_style, original.outfit_style);
+        assert_eq!(desk.0.deform.linea.look, original.linea.look);
+        desk.press(UiAction::Fitting(Choice::Enable));
+        let other = desk.press(UiAction::SelectGender(CharacterGender::Male));
+        assert!(!other.linea.anatomy.enabled);
+        assert_eq!(other.outfit_style, original.outfit_style);
+        assert_eq!(other.linea.look, original.linea.look);
+    }
+
+    #[test]
+    fn atlas_show_action_accepts_all_illustrated_presets() {
+        use studio_ui::diegetic::fitting::{Choice, ATLAS_PAGE};
+        let mut desk = Desk::new();
+        for scheme in Scheme::ALL {
+            desk.press(UiAction::Illustrate(scheme));
+            desk.press(UiAction::SelectWorkspaceTab(
+                WorkspaceLayerTab::L3Appearance,
+            ));
+            desk.press(UiAction::SelectSubTab(ATLAS_PAGE));
+            assert!(desk
+                .press(UiAction::Fitting(Choice::Enable))
+                .atlas_visible());
+            assert!(!desk
+                .press(UiAction::Fitting(Choice::Disable))
+                .atlas_visible());
+        }
+    }
 
     /// The editor and a way to press its controls.
     struct Desk(StudioApp);
@@ -437,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    fn of_all_pupils_only_the_blossom_belongs_to_the_youthful_looks() {
+    fn pupil_decoration_does_not_change_body_sculpt() {
         let mut desk = Desk::new();
         for gender in [CharacterGender::Male, CharacterGender::Female] {
             desk.press(UiAction::Navigate(AppScreen::NewCharacter));
@@ -445,12 +533,13 @@ mod tests {
             for motif in Motif::ALL {
                 let p = desk.press(UiAction::SetMotif(motif));
                 assert_eq!(p.motif, motif);
-                assert_eq!(p.youthful(), motif == Motif::Blossom, "{motif:?}");
+                assert_eq!(p.resolved().bust_size, p.bust_size, "{motif:?}");
             }
         }
         desk.press(UiAction::Illustrate(Scheme::Peony));
         for motif in Motif::ALL {
-            assert!(desk.press(UiAction::SetMotif(motif)).youthful());
+            let p = desk.press(UiAction::SetMotif(motif));
+            assert_eq!(p.resolved().bust_size, p.bust_size);
         }
     }
 

@@ -1,8 +1,10 @@
+use serde::{Deserialize, Serialize};
 use studio_anatomy::{SoftLobeOffset, SoftTissueFrameOffsets};
 use studio_math::{Quat, Vec3};
 
 /// Tunable physical parameters for real-time breast & glute soft-tissue dynamics.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SoftTissuePhysicsConfig {
     pub enabled: bool,
     /// Spring stiffness multiplier (`0.2..2.0`).

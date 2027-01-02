@@ -55,9 +55,11 @@ fn answer(action: UiAction) -> (Mood, f32, Act) {
         UiAction::Navigate(AppScreen::About) => (Mood::Shy, 1.0, Act::Behind),
         // The way back to the menu.
         UiAction::Navigate(_) => (Mood::Sad, 0.6, Act::Rest),
-        UiAction::ApplyPreset(_) | UiAction::Illustrate(_) | UiAction::SelectGender(_) => {
-            (Mood::Happy, 0.9, Act::Rest)
-        }
+        UiAction::ApplyPreset(_)
+        | UiAction::Illustrate(_)
+        | UiAction::SelectGender(_)
+        | UiAction::ImportModelConfig
+        | UiAction::ExportModelConfig => (Mood::Happy, 0.9, Act::Rest),
         _ => (Mood::Surprised, 0.4, Act::Rest),
     }
 }

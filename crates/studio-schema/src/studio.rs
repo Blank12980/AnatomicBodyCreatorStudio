@@ -1072,6 +1072,7 @@ impl FaceArchetypePreset {
 
 /// Geometric facial anatomy sculpting parameters (all default `0.0` preserving base canon).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FaceAnatomyParams {
     // Structure / Cranium / Cheeks / Jaw / Chin
     pub forehead_height: f32,
@@ -1186,6 +1187,7 @@ impl FaceAnatomyParams {
 
 /// Pixel-level facial skin, freckles, moles, blush, lip tint/gloss, iris & brow appearance parameters.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FaceDetailParams {
     pub freckle_pattern: FrecklePattern,
     pub freckle_density: f32,

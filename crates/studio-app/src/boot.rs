@@ -6,6 +6,7 @@
 //! initial painted atlas on parallel background threads, then runs incremental 4-step DX12
 //! pipeline creation without starving the UI pump.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
@@ -16,6 +17,8 @@ use studio_anatomy::{
     deform_sculpted_character, CausalDeformParams, CausalHashes, EvaluatedSculptedCharacter,
     SculptedCharacterAsset,
 };
+use studio_io::ResolvedStudioModel;
+use studio_physics::SoftTissuePhysicsConfig;
 use studio_render::{
     build_sculpted_stage_mesh, StudioProceduralAssets, StudioSceneMesh, StudioShaderSources,
 };
@@ -23,7 +26,7 @@ use studio_rhi_dx12::{
     compile_studio_shaders, CompiledStudioShaders, Dx12SurfaceSession, StudioInitProgress,
     StudioPipelineSources, StudioProceduralTextures, STUDIO_INIT_TOTAL_STEPS,
 };
-use studio_schema::{AppScreen, StudioOverrideBundle, UiLanguage, ViewStageMode};
+use studio_schema::{AppScreen, CharacterGender, StudioOverrideBundle, UiLanguage, ViewStageMode};
 use studio_ui::{
     build_startup_loader_overlay, startup_loader_clear_srgb, BootStageItem, BootStageStatus,
     StartupLoaderCache, StartupLoaderSnapshot, StudioFontSet,
@@ -64,6 +67,12 @@ pub(crate) struct PreparedScene {
     causal: CausalHashes,
     scene_mesh: StudioSceneMesh,
     pre_atlas: Option<(u32, u32, Arc<[u8]>)>,
+    outline_px: f32,
+    light_azimuth_deg: f32,
+    soft_physics: SoftTissuePhysicsConfig,
+    last_model_path: Option<PathBuf>,
+    last_model_dir: Option<PathBuf>,
+    status_line: String,
 }
 
 /// Pure-Rust progress state machine for the 5-stage startup loader checklist.
@@ -404,6 +413,7 @@ enum ShellPhase {
         has_override_overlay: bool,
         ipc_enabled: bool,
         start_developer: bool,
+        initial_model: Option<Box<(PathBuf, ResolvedStudioModel)>>,
         window_hint: WindowHint,
     },
     Booting(Box<BootSession>),
@@ -420,6 +430,7 @@ fn spawn_boot_workers(
     overrides: StudioOverrideBundle,
     is_automated: bool,
     start_developer: bool,
+    initial_model: Option<(PathBuf, ResolvedStudioModel)>,
 ) {
     // 1. Parallel HLSL SM 5.1 compilation
     let tx_sh = tx.clone();
@@ -488,8 +499,8 @@ fn spawn_boot_workers(
                 }
             };
             let (female_res, male_res) = thread::scope(|scope| {
-                let m = scope.spawn(|| SculptedCharacterAsset::load_from_path(&male_path));
-                let f = SculptedCharacterAsset::load_from_path(&female_path);
+                let m = scope.spawn(|| SculptedCharacterAsset::load_studio(&male_path));
+                let f = SculptedCharacterAsset::load_studio(&female_path);
                 let m = m
                     .join()
                     .map_err(|_| "male_canon.abcs loader thread panicked".to_owned())
@@ -514,12 +525,61 @@ fn spawn_boot_workers(
             let _ = tx_ab.send(BootEvent::AbcsLoaded);
 
             let mut overrides = overrides;
-            let (screen, deform, desk) =
-                StudioApp::initial_screen_state(&mut overrides, is_automated, true);
+            let (
+                screen,
+                deform,
+                desk,
+                outline_px,
+                light_azimuth_deg,
+                soft_physics,
+                last_model_path,
+                last_model_dir,
+                status_line,
+            ) = if let Some((path, model)) = initial_model {
+                overrides.rig.gender = model.gender;
+                overrides.rig.style = model.style;
+                overrides.render.aa_mode = overrides.render.quality.default_aa(model.style);
+                overrides.render.detail_level = model.detail_level;
+                let file_name = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("model.json");
+                let status = format!("{}: {file_name}", tr(UiLanguage::Ru, "Загружено", "Loaded"));
+                let dir = path.parent().map(Path::to_path_buf);
+                (
+                    AppScreen::Workspace,
+                    model.deform,
+                    None,
+                    model.outline_px,
+                    model.light_azimuth_deg,
+                    model.soft_physics,
+                    Some(path),
+                    dir,
+                    status,
+                )
+            } else {
+                let (screen, deform, desk) =
+                    StudioApp::initial_screen_state(&mut overrides, is_automated, true);
+                (
+                    screen,
+                    deform,
+                    desk,
+                    1.15,
+                    32.0,
+                    SoftTissuePhysicsConfig::default(),
+                    None,
+                    None,
+                    "Готово · DX12".to_owned(),
+                )
+            };
             let detail = overrides.render.detail_level;
-            let hero = deform_sculpted_character(&female_asset, &deform, detail);
+            let active_asset = match overrides.rig.gender {
+                CharacterGender::Female => &female_asset,
+                CharacterGender::Male => &male_asset,
+            };
+            let hero = deform_sculpted_character(active_asset, &deform, detail);
             let causal = desk.as_ref().map_or(hero.causal_hashes, |waiting| {
-                deform_sculpted_character(&female_asset, &waiting.deform, detail).causal_hashes
+                deform_sculpted_character(active_asset, &waiting.deform, detail).causal_hashes
             });
             let scene_mesh = if start_developer {
                 StudioSceneMesh::default()
@@ -544,6 +604,12 @@ fn spawn_boot_workers(
                 causal,
                 scene_mesh,
                 pre_atlas,
+                outline_px,
+                light_azimuth_deg,
+                soft_physics,
+                last_model_path,
+                last_model_dir,
+                status_line,
             })));
         });
 }
@@ -555,8 +621,9 @@ impl ApplicationHandler for StudioLauncher {
             has_override_overlay,
             ipc_enabled,
             start_developer,
+            initial_model,
             window_hint,
-        } = &self.phase
+        } = &mut self.phase
         else {
             return;
         };
@@ -564,6 +631,7 @@ impl ApplicationHandler for StudioLauncher {
         let has_override_overlay = *has_override_overlay;
         let ipc_enabled = *ipc_enabled;
         let start_developer = *start_developer;
+        let initial_model = initial_model.take().map(|b| *b);
         let window_hint = *window_hint;
 
         let mut attrs = Window::default_attributes()
@@ -598,7 +666,13 @@ impl ApplicationHandler for StudioLauncher {
 
         let (tx, rx) = mpsc::channel();
         let is_automated = has_override_overlay || ipc_enabled;
-        spawn_boot_workers(tx, overrides.clone(), is_automated, start_developer);
+        spawn_boot_workers(
+            tx,
+            overrides.clone(),
+            is_automated,
+            start_developer,
+            initial_model,
+        );
 
         let tracker = BootProgressTracker::new(UiLanguage::Ru, session.adapter_info.name.clone());
         let mut boot = Box::new(BootSession {
@@ -732,6 +806,7 @@ impl ApplicationHandler for StudioLauncher {
                             has_override_overlay: false,
                             ipc_enabled: false,
                             start_developer: false,
+                            initial_model: None,
                             window_hint: boot.window_hint,
                         };
                         let ShellPhase::Booting(done) =
@@ -781,6 +856,12 @@ impl ApplicationHandler for StudioLauncher {
                             ipc_enabled: done.ipc_enabled,
                             start_developer: done.start_developer,
                             window_hint: done.window_hint,
+                            outline_px: scene.outline_px,
+                            light_azimuth_deg: scene.light_azimuth_deg,
+                            soft_physics: scene.soft_physics,
+                            last_model_path: scene.last_model_path,
+                            last_model_dir: scene.last_model_dir,
+                            status_line: scene.status_line,
                         };
                         match StudioApp::from_booted(payload) {
                             Ok(app) => {
@@ -827,6 +908,7 @@ pub(crate) fn run_with_startup_loader(
     has_override_overlay: bool,
     ipc_enabled: bool,
     start_developer: bool,
+    initial_model: Option<(PathBuf, ResolvedStudioModel)>,
     window_hint: WindowHint,
 ) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| format!("EventLoop init failed: {e}"))?;
@@ -836,6 +918,7 @@ pub(crate) fn run_with_startup_loader(
             has_override_overlay,
             ipc_enabled,
             start_developer,
+            initial_model: initial_model.map(Box::new),
             window_hint,
         },
         exit_error: None,

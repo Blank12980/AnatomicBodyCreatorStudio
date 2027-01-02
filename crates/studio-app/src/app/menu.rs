@@ -184,6 +184,23 @@ mod tests {
     }
 
     #[test]
+    fn lore_does_not_change_the_character_or_the_preview() {
+        let mut app = start(false);
+        go(&mut app, AppScreen::Presets);
+        let before = app.document().1.clone();
+        let preview = app.deform.clone();
+        for show in [true, false, true] {
+            app.apply_action(UiAction::ShowLore(show), 0.);
+            assert_eq!(app.ui_snapshot(0.).show_lore, show);
+            assert_eq!(app.document().1, &before);
+            assert_eq!(app.deform, preview);
+        }
+        go(&mut app, AppScreen::StartMenu);
+        go(&mut app, AppScreen::Presets);
+        assert!(!app.ui_snapshot(0.).show_lore);
+    }
+
+    #[test]
     fn a_fresh_menu_greets_with_the_heroine_and_continue_opens_her_for_editing() {
         let mut app = start(false);
         assert_eq!(app.screen, AppScreen::StartMenu);

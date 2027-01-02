@@ -1,109 +1,18 @@
-//! Rules shared by every consumer of the breast sculpt: which characters may
-//! use it, the bounds of the combined controls and the pose-dependent terms.
-use super::{hair::Back, smoothstep01, CausalDeformParams, Vec3};
+//! Bounds of the combined breast controls and pose-dependent terms.
+use super::{smoothstep01, CausalDeformParams, Vec3};
 use std::borrow::Cow;
-
-/// Chest size shared by all youthful looks, independent of body fat.
-const NEUTRAL_SIZE: f32 = -0.28;
 
 /// Travel of the skin over the pectoral muscle with the arm fully raised.
 pub(super) const ARM_LIFT: Vec3 = Vec3::new(0.0035, 0.0130, -0.0055);
 
 impl CausalDeformParams {
-    /// Resting fullness towards the armpit on an adult model.
+    /// Resting fullness towards the armpit.
     pub(super) const BUST_TAIL: f32 = 0.35;
 
-    /// Upper bounds of the seat for the youthful looks: volume, width and
-    /// each of the finer controls.
-    pub const SLIGHT_SEAT: [f32; 3] = [0.18, 0.05, 0.0];
-
-    /// True when any part of the character comes from, or is styled like, the
-    /// youthful looks. The parts mix freely with every base, so the test reads
-    /// the parameters and never a preset name.
+    /// The parameters that geometry and motion may use. Size-dependent
+    /// bounds keep the surface well formed without changing stored controls.
     #[must_use]
-    pub fn youthful(&self) -> bool {
-        let costume = matches!(self.outfit_style, Self::ASTRA | Self::COUTURE)
-            || self.wardrobe.pieces.contains(&true);
-        let p = &self.portrait;
-        let styled = [
-            p.compact,
-            p.taper,
-            p.profile,
-            p.oval,
-            p.round_eyes,
-            p.relief,
-            p.petals,
-        ]
-        .into_iter()
-        .any(|v| v > 0.20);
-        let face = self.face.eye_size > 0.35 || self.face.mouth_width < -0.50;
-        let build = self.head_size > 0.12
-            || self.limb_taper > 0.30
-            || self.shoulder_width < -0.28
-            || self.torso_length < -0.25
-            || self.height_delta < -0.12;
-        costume
-            || self.design.drawn
-            || self.hair_style == Self::SCULPTED_HAIR
-            || self.wears_youthful_hair()
-            || styled
-            || face
-            || build
-    }
-
-    /// Two tails or buns, the hair of the youthful looks in the designer.
-    fn wears_youthful_hair(&self) -> bool {
-        self.hair_style == Self::DESIGNED_HAIR
-            && matches!(self.hair.back, Back::TwinTails | Back::Buns)
-    }
-
-    /// The parameters that geometry and motion may use.
-    ///
-    /// Youthful looks get a fixed chest and a slight seat without soft-tissue
-    /// motion, whatever the stored values are. Adult models get the bounds that depend on size.
-    /// The stored values stay, so settings survive trying a look on.
-    #[must_use]
-    pub fn resolved(&self, female: bool) -> Cow<'_, Self> {
-        if self.youthful() {
-            let mut p = self.clone();
-            p.bust_size = if female {
-                NEUTRAL_SIZE - p.body_fat * 0.24
-            } else {
-                0.0
-            };
-            for v in [
-                &mut p.bust_fullness,
-                &mut p.bust_ptosis,
-                &mut p.bust_separation,
-                &mut p.bust_height,
-                &mut p.bust_base_width,
-                &mut p.bust_lower_fullness,
-                &mut p.bust_tail,
-                &mut p.bust_asymmetry,
-                &mut p.bust_firmness,
-            ] {
-                *v = 0.0;
-            }
-            if !female {
-                // The male chest has no such ridge. Keep the neutral value, so
-                // that the hash changes only together with the shape.
-                p.bust_tail = Self::BUST_TAIL;
-            }
-            // The seat stays as slight as the looks were drawn.
-            let [volume, width, finer] = Self::SLIGHT_SEAT;
-            p.glute_volume = p.glute_volume.min(volume);
-            p.glute_width = p.glute_width.min(width);
-            for v in [
-                &mut p.glute_lift,
-                &mut p.glute_upper_fullness,
-                &mut p.glute_fold,
-                &mut p.hip_roundness,
-            ] {
-                *v = v.min(finer);
-            }
-            p.soft_offsets = Default::default();
-            return Cow::Owned(p);
-        }
+    pub fn resolved(&self) -> Cow<'_, Self> {
         // A small volume has little to drape, and two large ones cannot
         // share the space over the sternum.
         let size = self.bust_side(0.0);
@@ -186,8 +95,8 @@ pub(super) fn axillary_tail(p: Vec3, anchor: Vec3, params: &CausalDeformParams) 
 
 #[cfg(test)]
 mod tests {
-    use super::super::{atelier::Garment, couture::Scheme, deform_sculpted_character};
-    use super::super::{SculptedCharacterAsset, SoftTissueFrameOffsets, Vec3};
+    use super::super::{couture::Scheme, deform_sculpted_character};
+    use super::super::{SculptedCharacterAsset, Vec3};
     use super::*;
     use studio_schema::{BustPreset, MeshDetailLevel};
 
@@ -205,90 +114,68 @@ mod tests {
     }
 
     #[test]
-    fn adult_models_are_editable_and_each_borrowed_part_locks_them() {
-        for p in [
-            CausalDeformParams::default(),
-            CausalDeformParams::mira(),
-            CausalDeformParams {
-                outfit_style: 1,
-                ..Default::default()
-            },
-        ] {
-            assert!(!p.youthful());
-            assert!(matches!(p.resolved(true), Cow::Borrowed(_)));
-        }
-        let mut looks = vec![CausalDeformParams::astra(), CausalDeformParams::camellia()];
-        looks.extend(Scheme::ALL.map(CausalDeformParams::illustrated));
-        for look in &looks {
-            assert!(look.youthful());
-        }
-        // One part at a time over an adult model: face, body, hair, costume.
-        type Edit = fn(&mut CausalDeformParams, &CausalDeformParams);
-        let parts: [Edit; 9] = [
-            |p, s| p.portrait = s.portrait,
-            |p, s| p.face = s.face.clone(),
-            |p, s| {
-                p.head_size = s.head_size;
-                p.shoulder_width = s.shoulder_width;
-                p.torso_length = s.torso_length;
-            },
-            |p, _| p.design.drawn = true,
-            |p, _| p.hair_style = CausalDeformParams::SCULPTED_HAIR,
-            |p, _| {
-                p.hair_style = CausalDeformParams::DESIGNED_HAIR;
-                p.hair.back = Back::TwinTails;
-            },
-            |p, _| {
-                p.hair_style = CausalDeformParams::DESIGNED_HAIR;
-                p.hair.back = Back::Buns;
-            },
-            |p, s| p.outfit_style = s.outfit_style,
-            |p, _| p.toggle_piece(Garment::Hat),
-        ];
-        // Everyday clothes belong to nobody. They lock no adult and free no
-        // look whose face, figure or hair stays.
-        for &kind in crate::blender_asset::couture::closet::Outfit::ALL {
-            let mut adult = CausalDeformParams::default();
-            adult.choose_closet(kind);
-            assert!(!adult.youthful(), "{kind:?}");
-            for look in &looks {
-                let mut p = look.clone();
-                p.choose_closet(kind);
-                assert!(p.youthful(), "{kind:?}");
-            }
-        }
-        for look in &looks {
-            for (i, part) in parts.iter().enumerate() {
-                let mut p = CausalDeformParams::mira();
-                part(&mut p, look);
-                assert!(p.youthful(), "part {i} left the controls open");
-            }
-        }
+    fn small_adult_proportions_do_not_lock_body_controls_or_atlas() {
+        let mut p = CausalDeformParams::default();
+        p.design.adult = true;
+        p.head_size = 0.20;
+        p.limb_taper = 0.40;
+        p.shoulder_width = -0.40;
+        p.torso_length = -0.35;
+        p.height_delta = -0.20;
+        p.face.eye_size = 0.45;
+        p.face.mouth_width = -0.60;
+        p.portrait.compact = 0.30;
+        p.portrait.petals = 0.30;
+        push_controls(&mut p);
+
+        let resolved = p.resolved();
+        assert_eq!(resolved.bust_size, p.bust_size);
+        assert_eq!(resolved.bust_base_width, p.bust_base_width);
+        assert_eq!(resolved.bust_lower_fullness, p.bust_lower_fullness);
+        assert_eq!(resolved.glute_volume, p.glute_volume);
+        assert_eq!(resolved.soft_offsets, p.soft_offsets);
     }
 
     #[test]
-    fn controls_and_motion_never_reach_a_youthful_mesh() {
+    fn illustrated_look_keeps_its_body_sculpt_and_motion() {
+        let mut p = CausalDeformParams::illustrated(Scheme::Peony);
+        push_controls(&mut p);
+        p.glute_volume = 1.0;
+        p.glute_lift = 0.5;
+
+        let resolved = p.resolved();
+        assert_eq!(resolved.bust_size, p.bust_size);
+        assert_eq!(resolved.bust_base_width, p.bust_base_width);
+        assert_eq!(resolved.glute_volume, p.glute_volume);
+        assert_eq!(resolved.glute_lift, p.glute_lift);
+        assert_eq!(resolved.soft_offsets, p.soft_offsets);
+    }
+
+    #[test]
+    fn body_sculpt_reaches_every_ready_look() {
         let asset = asset();
-        for look in [
-            CausalDeformParams::astra(),
-            CausalDeformParams::illustrated(Scheme::Peony),
-        ] {
+        let mut looks = vec![CausalDeformParams::astra(), CausalDeformParams::camellia()];
+        looks.extend(Scheme::ALL.map(CausalDeformParams::illustrated));
+        for look in looks {
             let mut pushed = look.clone();
             push_controls(&mut pushed);
             pushed.body_fat = look.body_fat;
             let a = deform_sculpted_character(asset, &look, MeshDetailLevel::Draft);
             let b = deform_sculpted_character(asset, &pushed, MeshDetailLevel::Draft);
-            assert_eq!(a.causal_hashes.l2, b.causal_hashes.l2);
-            for (x, y) in a.submeshes.iter().zip(&b.submeshes) {
-                assert!(x
-                    .vertices
-                    .iter()
-                    .zip(&y.vertices)
-                    .all(|(v, w)| v.pos == w.pos));
-            }
-            let resolved = pushed.resolved(true);
-            assert_eq!(resolved.soft_offsets, SoftTissueFrameOffsets::default());
-            assert!((resolved.bust_size + 0.24 * resolved.body_fat - NEUTRAL_SIZE).abs() < 1e-6);
+            assert_ne!(a.causal_hashes.l2, b.causal_hashes.l2);
+            let moved = a.submeshes.iter().zip(&b.submeshes).any(|(x, y)| {
+                x.material_id == 7
+                    && x.vertices
+                        .iter()
+                        .zip(&y.vertices)
+                        .any(|(v, w)| v.pos.distance(w.pos) > 1e-5)
+            });
+            assert!(
+                moved,
+                "body sculpt did not reach look {}",
+                look.outfit_style
+            );
+            assert_eq!(pushed.resolved().soft_offsets, pushed.soft_offsets);
         }
     }
 
@@ -447,16 +334,16 @@ mod tests {
             bust_separation: -0.6,
             ..Default::default()
         };
-        let small = p.resolved(true).bust_ptosis;
+        let small = p.resolved().bust_ptosis;
         assert!((small - 0.30).abs() < 1e-6);
-        assert_eq!(p.resolved(true).bust_separation, -0.6);
+        assert_eq!(p.resolved().bust_separation, -0.6);
         p.bust_size = 1.5;
-        let large = p.resolved(true);
+        let large = p.resolved();
         assert_eq!(large.bust_ptosis, 1.0);
         assert!((large.bust_separation + 0.30).abs() < 1e-6);
         assert_eq!((p.bust_ptosis, p.bust_separation), (1.0, -0.6));
         // Resolving twice changes nothing: motion and mesh may both do it.
-        assert_eq!(large.resolved(true).as_ref(), large.as_ref());
+        assert_eq!(large.resolved().as_ref(), large.as_ref());
     }
 
     #[test]

@@ -342,6 +342,8 @@ impl StudioApp {
         // The file keeps the chosen pose, not a frame of the simulation.
         params.hair_offsets.clear();
         params.soft_offsets = Default::default();
+        params.linea.offsets = Default::default();
+        params.linea.cloth = Vec3::ZERO;
         let detail = self.overrides.render.detail_level;
 
         let reason = tr(
@@ -586,6 +588,30 @@ impl StudioApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lore_matches_the_studio_models_in_both_styles() {
+        use studio_schema::lore::PROJECT;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut check = |model: &str| {
+            assert!(seen.insert(model.to_owned()));
+            for name in [model.to_owned(), format!("{model}_real")] {
+                assert_eq!(Subject::parse(&name).unwrap().stem(), name);
+            }
+        };
+        for row in PROJECT.body_models.iter().chain(&PROJECT.everyday_looks) {
+            check(&row.id);
+        }
+        for c in &PROJECT.characters {
+            if c.outfits.is_empty() {
+                check(&c.classic);
+            }
+            for outfit in &c.outfits {
+                check(&outfit.id);
+            }
+        }
+        assert_eq!(seen.len(), Scheme::ALL.len() + Outfit::ALL.len() + 5);
+    }
 
     #[test]
     fn look_and_view_names_round_trip_and_unknown_ones_list_the_choice() {

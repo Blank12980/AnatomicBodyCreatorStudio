@@ -8,9 +8,10 @@ use super::locks::{centreline, Clump, Cut, Hold, HEAD, STEPS};
 use super::relief::{axis, Relief};
 use super::skull::{angles, ray, Skull};
 use super::Zone;
+use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Bangs {
     /// Combed back from the forehead.
@@ -28,7 +29,7 @@ pub enum Bangs {
     Airy,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Sides {
     None,
@@ -39,7 +40,7 @@ pub enum Sides {
     Hime,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Back {
     Crop,
@@ -127,7 +128,7 @@ impl HairMeasure {
 }
 
 /// Ready hairstyles to start from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Haircut {
     Pixie,
@@ -154,7 +155,8 @@ impl Haircut {
 }
 
 /// One hairstyle. Shares run from 0 to 1, signed values from -1 to 1.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct HairDesign {
     pub bangs: Bangs,
     pub sides: Sides,

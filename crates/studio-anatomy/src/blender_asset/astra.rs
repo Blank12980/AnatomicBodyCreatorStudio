@@ -1064,14 +1064,8 @@ mod tests {
             let rest = eval(&p);
             assert_eq!(pieces(&rest).len(), count);
             assert_eq!(default.causal_hashes.l1, rest.causal_hashes.l1);
-            // Clothing leaves L2 alone, apart from the fixed chest that every
-            // youthful costume part brings along.
-            let mut same_chest = CausalDeformParams::default();
-            if sex == "female" {
-                assert!(p.youthful());
-                same_chest.toggle_piece(Garment::BootRight);
-            }
-            assert_eq!(eval(&same_chest).causal_hashes.l2, rest.causal_hashes.l2);
+            // Clothing changes the appearance layer without changing the body.
+            assert_eq!(default.causal_hashes.l2, rest.causal_hashes.l2);
             assert_ne!(default.causal_hashes.l3, rest.causal_hashes.l3);
             p.action.shoulder = [23., -17.];
             p.action.elbow = [33., 62.];
@@ -1180,7 +1174,7 @@ mod tests {
         }
     }
     #[test]
-    fn outfit_is_removable_without_repainting_or_reshaping_the_body() {
+    fn outfit_is_removable_without_repainting_skin() {
         let asset = model();
         let mut p = CausalDeformParams::astra();
         // Hanging arms give way to the coat, raised ones never touch it.

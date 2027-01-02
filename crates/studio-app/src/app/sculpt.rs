@@ -258,22 +258,9 @@ impl StudioApp {
             super::tr(self.language, "Обновлены черты лица", "Face updated").to_owned();
     }
 
-    pub(super) fn explain_fixed_chest(&mut self) {
-        self.status_line = super::tr(
-            self.language,
-            "Форма груди у этого образа фиксирована",
-            "This look has a fixed chest shape",
-        )
-        .to_owned();
-    }
-
     pub(super) fn set_region(&mut self, preset: RegionPreset) {
         let tab = self.workspace_tab;
         let sub = self.sub_tabs[tab as usize];
-        if (tab, sub) == (WorkspaceLayerTab::L2Muscles, 0) && self.deform.youthful() {
-            self.explain_fixed_chest();
-            return;
-        }
         let src = match preset {
             RegionPreset::Mira => CausalDeformParams::mira(),
             RegionPreset::Canon => CausalDeformParams::default(),
@@ -386,7 +373,7 @@ mod tests {
     use super::*;
     use crate::app::{HeavyJobResult, WindowHint};
     use studio_schema::{AppScreen, BustPreset, FacialExpressionPreset, StudioOverrideBundle};
-    use studio_ui::diegetic::CLOSET_PAGE;
+    use studio_ui::diegetic::{fitting::ATLAS_PAGE, CLOSET_PAGE};
     use studio_ui::{SliderId, UiAction};
 
     #[test]
@@ -560,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn bust_actions_do_nothing_on_a_youthful_look_and_return_with_the_adult_model() {
+    fn bust_actions_work_on_all_ready_looks() {
         let hint = WindowHint {
             x: None,
             y: None,
@@ -580,24 +567,58 @@ mod tests {
             app.apply_action(UiAction::ApplyPreset(look), 0.0);
             app.workspace_tab = WorkspaceLayerTab::L2Muscles;
             app.sub_tabs[WorkspaceLayerTab::L2Muscles as usize] = 0;
-            let before = app.deform.clone();
             for action in edits {
+                let before = app.deform.clone();
                 app.apply_action(action, 0.8);
-                assert_eq!(app.deform, before);
+                assert_ne!(app.deform, before, "{look}: {action:?}");
             }
         }
-        // Borrowing one face closes the section. Returning it opens the
-        // section again with the settings the adult model had.
+        app.apply_action(
+            UiAction::Illustrate(studio_anatomy::blender_asset::couture::Scheme::Peony),
+            0.0,
+        );
+        app.apply_action(UiAction::SetBust(BustPreset::Large), 0.0);
+        assert_eq!(app.deform.bust_preset(), Some(BustPreset::Large));
+        // Borrowing facial measurements keeps the body controls available.
         app.apply_action(UiAction::ApplyPreset("female_mira"), 0.0);
         app.apply_action(UiAction::SetSlider(SliderId::BustAsymmetry, -1.0, 1.0), 0.8);
         let adult = app.deform.clone();
         assert!((adult.bust_asymmetry - 0.6).abs() < 1e-5);
         app.apply_action(UiAction::AstraFace, 0.0);
         app.apply_action(UiAction::SetBust(BustPreset::Large), 0.0);
+        assert_eq!(app.deform.bust_preset(), Some(BustPreset::Large));
         app.apply_action(UiAction::MiraFace, 0.0);
-        assert_eq!(app.deform, adult);
+        assert_eq!(app.deform.face, adult.face);
+        assert_eq!(app.deform.bust_preset(), Some(BustPreset::Large));
+    }
+
+    #[test]
+    fn small_adult_body_stays_editable_in_the_app() {
+        let mut app = StudioApp::new(
+            StudioOverrideBundle::default(),
+            false,
+            false,
+            Some(1),
+            None,
+            WindowHint {
+                x: None,
+                y: None,
+                width: 1024,
+                height: 640,
+            },
+        );
+        app.apply_action(UiAction::ApplyPreset("female_mira"), 0.0);
+        app.deform.height_delta = -0.2;
+        app.deform.head_size = 0.2;
+        app.deform.shoulder_width = -0.4;
+        app.deform.face.eye_size = 0.45;
+        app.workspace_tab = WorkspaceLayerTab::L2Muscles;
+        app.sub_tabs[WorkspaceLayerTab::L2Muscles as usize] = 0;
+
         app.apply_action(UiAction::SetBust(BustPreset::Large), 0.0);
         assert_eq!(app.deform.bust_preset(), Some(BustPreset::Large));
+        app.apply_action(UiAction::SetSlider(SliderId::BustAsymmetry, -1.0, 1.0), 0.8);
+        assert!((app.deform.bust_asymmetry - 0.6).abs() < 1e-5);
     }
 
     #[test]
@@ -632,7 +653,9 @@ mod tests {
         assert_eq!(app.overrides.rig.gender, CharacterGender::Female);
         assert_eq!(app.screen, AppScreen::Workspace);
         assert_eq!(app.sub_tabs[app.workspace_tab as usize], 5);
-        app.apply_action(UiAction::SelectSubTab(9), 0.);
+        app.apply_action(UiAction::SelectSubTab(u8::MAX), 0.);
+        assert_eq!(app.sub_tabs[app.workspace_tab as usize], ATLAS_PAGE);
+        app.apply_action(UiAction::SelectSubTab(CLOSET_PAGE), 0.);
         assert_eq!(app.sub_tabs[app.workspace_tab as usize], CLOSET_PAGE);
 
         let maple = Scheme::Maple;

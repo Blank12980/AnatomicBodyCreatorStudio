@@ -707,7 +707,7 @@ impl Rigging<'_> {
                 _ => true,
             }
         };
-        let is_skin = sm.layer == L3Body && sm.material_id == 7;
+        let is_skin = sm.layer == L3Body && sm.material_id == 7 && sm.name == skin.rest.name;
         sm.vertices
             .iter()
             .enumerate()
@@ -1001,7 +1001,11 @@ fn compact(
         kept.push(i);
     }
     let id = sm.vertices.first().map_or(0, |v| v.part_id);
-    let name = atelier::slot(id).map_or(sm.name.as_str(), |(name, _)| name);
+    let name = if sm.name.starts_with("LINEA ") {
+        sm.name.as_str()
+    } else {
+        atelier::slot(id).map_or(sm.name.as_str(), |(name, _)| name)
+    };
     let name = name.split(':').next().unwrap_or(name).replace(" | ", ".");
     FigureMesh {
         name,

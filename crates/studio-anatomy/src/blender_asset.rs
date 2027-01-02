@@ -29,6 +29,7 @@ mod guard;
 pub mod hair;
 mod hand;
 mod inner;
+pub mod linea;
 mod mira;
 mod overlap;
 mod portrait;
@@ -396,6 +397,7 @@ pub struct SculptedCharacterAsset {
     tresses: hair::Tresses,
     /// Garments of the catalogue cut for its body.
     hangers: couture::closet::Hangers,
+    library: Option<std::sync::Arc<linea::Library>>,
 }
 
 struct Cursor<'a> {
@@ -968,6 +970,7 @@ impl SculptedCharacterAsset {
             lower_pole,
             tresses: hair::Tresses::default(),
             hangers: couture::closet::Hangers::default(),
+            library: None,
         })
     }
 
@@ -1201,11 +1204,12 @@ pub struct CausalDeformParams {
     pub wardrobe: atelier::Wardrobe,
     /// Clothes of outfit 6.
     pub closet: couture::closet::Closet,
+    pub linea: linea::Fitting,
     pub motif: atelier::Motif,
     /// Painted look shared by the couture outfit, sculpted hair and drawn eyes.
     pub design: couture::Design,
     /// 0 none, 1 athletic, 2 one-piece suit, 3 black underwear, 4 Astra, 5 couture,
-    /// 6 clothes from the closet.
+    /// 6 clothes from the closet, 7 LINEA.
     pub outfit_style: u8,
     pub outfit_color_linear: [f32; 4],
     pub expression_preset: FacialExpressionPreset,
@@ -1299,6 +1303,7 @@ impl Default for CausalDeformParams {
             hair_color_linear: [0.10, 0.14, 0.24, 1.0],
             wardrobe: Default::default(),
             closet: Default::default(),
+            linea: Default::default(),
             motif: Default::default(),
             design: Default::default(),
             outfit_style: 0,
@@ -2383,7 +2388,20 @@ pub fn deform_sculpted_character(
     params: &CausalDeformParams,
     detail: MeshDetailLevel,
 ) -> EvaluatedSculptedCharacter {
-    let resolved = params.resolved(asset.gender == CharacterGender::Female);
+    let mut resolved = params.resolved();
+    let pull = params.pull();
+    if pull > 0. {
+        let p = resolved.to_mut();
+        let grip = smoothstep01(pull / 0.22);
+        p.reach[0] = Reach {
+            weight: grip,
+            wrist: Vec3::new(-0.12, -0.53, 0.29 + 0.22 * pull),
+            elbow: Vec3::new(0.82, -0.5, -0.24),
+            turn_deg: 58.,
+            bend_deg: 24.,
+        };
+        p.finger_curl[0] = 0.71 * grip;
+    }
     let room = asset.room(&resolved);
     let mut character = evaluate(asset, &resolved, detail, Some(&room));
     if resolved.action.heading != 0.0 {
@@ -2556,7 +2574,7 @@ fn evaluate(
     }
 
     // Strict L3 hash: seeded from L2 + ALL external appearance & facial expression params.
-    let mut l3_hash = params.wardrobe.hash(l2_hash);
+    let mut l3_hash = params.linea_hash(params.wardrobe.hash(l2_hash));
     if let Some(closet) = params.closet() {
         l3_hash = closet.hash(l3_hash);
     }
@@ -2989,7 +3007,7 @@ fn evaluate(
                 }
             }
 
-            if is_body && sm.material_id == 7 && is_female && !params.youthful() {
+            if is_body && sm.material_id == 7 && is_female {
                 relax_lower_pole(&mut base_pos, &asset.lower_pole, bust_size);
             }
             if is_body && sm.material_id == 7 {
@@ -3294,6 +3312,7 @@ fn evaluate(
                         visage.rim.draw(&final_verts, &cut.ring, head, teeth)
                     });
 
+            let mut atlas = None;
             if is_body && sm.material_id == 7 {
                 // Each pattern is fitted to the posed control vertices, which
                 // retain their indices through both refinement passes.
@@ -3314,6 +3333,17 @@ fn evaluate(
                     }
                     pieces.extend(asset.slip.iter().map(|panel| panel.paint(&final_verts)));
                     pieces.extend(couture::tailor::dress(&model, params));
+                }
+                if let Some(fitted) = linea::dress(&model, params, room.is_some()) {
+                    pieces.extend(fitted.clothes);
+                    atlas = fitted.patch;
+                    if room.is_some() {
+                        let rim = finished.map(|(v, _)| &v.rim).filter(|rim| rim.is_found());
+                        final_indices =
+                            asset
+                                .surface
+                                .open(sm, &asset.landmarks, detail, rim, &fitted.hidden);
+                    }
                 }
                 if let Some(dressed) = couture::closet::dress(&model, params) {
                     pieces.extend(dressed.pieces);
@@ -3354,6 +3384,7 @@ fn evaluate(
                 vertices: final_verts,
                 indices: final_indices,
             });
+            out_submeshes.extend(atlas);
         }
 
         let mut inner = bare.map(joined).unwrap_or_default();
@@ -5184,14 +5215,10 @@ mod tests {
                 ] {
                     assert_eq!(a == b, canon, "{name} {preset:?}");
                 }
-                // Only the doll is youthful: less of the muscles shows through
-                // its skin, and the female base gets the fixed chest. Nothing
-                // else reaches below the neck.
-                let doll = preset == FaceArchetypePreset::AnimeDoll;
-                assert_eq!(p.youthful(), doll);
-                let female = asset.gender == CharacterGender::Female;
-                let fixed = p.resolved(female).bust_size != base_p.bust_size;
-                assert_eq!(fixed, doll && female, "{name} {preset:?}");
+                // A face preset, including Anime Doll, leaves the chest editable
+                // and the body below the neck in place.
+                let fixed = p.resolved().bust_size != base_p.bust_size;
+                assert!(!fixed, "{name} {preset:?}");
                 let below = base.eye_world_y - 0.25;
                 let moved = plain
                     .iter()
@@ -5199,7 +5226,7 @@ mod tests {
                     .filter(|(a, _)| a.y < below)
                     .map(|(a, b)| a.distance(b))
                     .fold(0.0_f32, f32::max);
-                assert_eq!(moved > 1e-5, doll, "{name} {preset:?}: {moved}");
+                assert!(moved <= 1e-5, "{name} {preset:?}: {moved}");
                 assert!(ev
                     .submeshes
                     .iter()

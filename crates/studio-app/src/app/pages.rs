@@ -18,7 +18,7 @@ const ALL_PAGES: [(WorkspaceLayerTab, u8, u8); 5] = [
     (WorkspaceLayerTab::L1Skeleton, 0, 2),
     (WorkspaceLayerTab::L2Muscles, 0, 3),
     (WorkspaceLayerTab::Face, 0, 7),
-    (WorkspaceLayerTab::L3Appearance, 0, CLOSET_PAGE + 1),
+    (WorkspaceLayerTab::L3Appearance, 0, ATLAS_PAGE + 1),
     (WorkspaceLayerTab::PosePhysics, 0, 2),
 ];
 
@@ -57,7 +57,7 @@ const CAST: [Role; 5] = [
     (
         "street",
         &[UiAction::Meet(Outfit::Street)],
-        &[(WorkspaceLayerTab::L3Appearance, HAIR_PAGE, CLOSET_PAGE + 1)],
+        &[(WorkspaceLayerTab::L3Appearance, HAIR_PAGE, ATLAS_PAGE + 1)],
     ),
 ];
 

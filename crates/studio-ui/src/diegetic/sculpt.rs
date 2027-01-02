@@ -2,7 +2,6 @@ use super::{
     developer, tr, CanvasFont, CharacterGender, DiegeticSnapshot, PanelBuilder, RegionPreset,
     SliderId, UiAction, WorkspaceLayerTab,
 };
-use studio_anatomy::CausalDeformParams;
 
 pub(super) fn region_buttons(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot) {
     let lang = s.language;
@@ -31,46 +30,8 @@ pub(super) fn region_buttons(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot) {
     p.button([254.0, 722.0, 224.0, 40.0], reset, false, action);
 }
 
-/// Shown for looks whose chest is fixed.
-fn locked_note(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot) {
-    let lang = s.language;
-    let title = tr(
-        lang,
-        "Форма груди у этого образа фиксирована",
-        "This look has a fixed chest shape",
-    );
-    p.text([22.0, 130.0], 18.0, CanvasFont::Bold, title, p.pal.text);
-    for (i, line) in [
-        tr(
-            lang,
-            "Настройки и физика груди работают на взрослых моделях.",
-            "Bust controls and motion work on adult models.",
-        ),
-        tr(
-            lang,
-            "Чтобы включить их, снимите с модели части юного образа:",
-            "To enable them, remove the parts of the youthful look:",
-        ),
-        tr(
-            lang,
-            "лицо, цветок в зрачке, фигуру, причёску или костюм.",
-            "face, blossom pupil, figure, hairstyle or costume.",
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let y = 170.0 + 26.0 * i as f32;
-        p.text([22.0, y], 15.0, CanvasFont::Regular, line, p.pal.muted);
-    }
-}
-
 pub(super) fn body(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot, glutes: bool) {
     let lang = s.language;
-    if !glutes && s.bust_locked {
-        locked_note(p, s);
-        return;
-    }
     let main = if glutes {
         tr(lang, "Сзади", "Back")
     } else {
@@ -89,12 +50,7 @@ pub(super) fn body(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot, glutes: bool)
     }
     let female = s.gender == CharacterGender::Female;
     let mut rows = if glutes {
-        // The youthful looks keep a slight seat. Their sliders end there.
-        let [volume, width, finer] = if s.bust_locked {
-            CausalDeformParams::SLIGHT_SEAT
-        } else {
-            [1.5, 1.0, 1.0]
-        };
+        let [volume, width, finer] = [1.5, 1.0, 1.0];
         vec![
             (
                 tr(lang, "Объём ягодиц", "Glute volume"),
@@ -229,14 +185,7 @@ pub(super) fn body(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot, glutes: bool)
             p.slider_compact(at, label, v, range, text, id);
         }
     }
-    if glutes && s.bust_locked {
-        let note = tr(
-            lang,
-            "У этого образа форма бёдер и ягодиц сдержанная.",
-            "This look keeps slight hips and a slight seat.",
-        );
-        p.text([22.0, 612.0], 14.5, CanvasFont::Regular, note, p.pal.muted);
-    } else if glutes || female {
+    if glutes || female {
         p.text(
             [22.0, 606.0],
             15.0,

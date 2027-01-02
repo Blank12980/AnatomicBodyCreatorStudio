@@ -1,6 +1,7 @@
 mod face;
 mod locomotion;
 mod steps;
+mod tissue;
 use locomotion::Leg;
 use steps::Turn;
 
@@ -60,6 +61,7 @@ impl MotionSample {
 #[derive(Default)]
 pub(super) struct LiveMotion {
     solver: AnatomicalSoftBodySolver,
+    tissue: tissue::Tissue,
     face: face::FaceSolver,
     pub(super) hair: HairSolver,
     pub(super) mode: PhysicsMotionMode,
@@ -92,6 +94,7 @@ impl LiveMotion {
 
     pub(super) fn reset_physics(&mut self) {
         self.solver.reset();
+        self.tissue = Default::default();
         self.face = Default::default();
         self.hair.clear();
     }
@@ -124,12 +127,14 @@ impl LiveMotion {
             p.face_motion = Default::default();
         }
         let old_pose = p.action;
+        let old_atlas = p.linea.offsets;
+        let old_hem = p.linea.cloth;
         let old_breath = p.breath_phase;
         let old_offsets = p.soft_offsets;
         let old_motion = Vec3::new(p.motion_sway_x, p.motion_offset_y, p.motion_twist_deg);
         // The same bounds as the mesh, so the motion matches what is drawn.
         let female = asset.gender == CharacterGender::Female;
-        let mut form = p.resolved(female).into_owned();
+        let mut form = p.resolved().into_owned();
         let mut input = SoftTissueInputs {
             bust_volume: (1.0
                 + form.bust_size
@@ -140,7 +145,7 @@ impl LiveMotion {
                 .clamp(0.2, 2.5),
             bust_ptosis: form.bust_ptosis,
             breast_centres: Some(asset.breast_centres(&form)),
-            breast_motion: !p.youthful(),
+            breast_motion: true,
             breast_firmness: form.bust_firmness,
             breast_support: form.bust_support(),
             breast_asymmetry: 0.2 * form.bust_asymmetry,
@@ -219,6 +224,7 @@ impl LiveMotion {
             input.hips_anchor = pose.hips_anchor;
             input.hips_rot = pose.hips_rot;
             p.soft_offsets = self.solver.step(STEP, cfg, &input);
+            self.tissue.advance(p, pose, female, cfg.enabled);
         }
         self.locks = locks;
         // Compare independently against the last displayed pose. Opposing axes
@@ -227,6 +233,8 @@ impl LiveMotion {
         if self.hair.sample(&mut p.hair_offsets)
             || old_face != p.face_motion
             || old_pose != p.action
+            || old_atlas != p.linea.offsets
+            || old_hem != p.linea.cloth
             || p.soft_offsets.max_delta(&old_offsets) > 0.00004
             || (motion - old_motion).abs().max_element() > 0.00008
             || (p.breath_phase.sin() - old_breath.sin()).abs() > 0.012
@@ -1054,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn youthful_looks_have_no_breast_motion_in_any_mode() {
+    fn every_look_keeps_breast_motion_in_live_modes() {
         let asset = character();
         let cfg = SoftTissuePhysicsConfig::default();
         for mut p in [CausalDeformParams::astra(), CausalDeformParams::camellia()] {
@@ -1062,29 +1070,13 @@ mod tests {
             for mode in PhysicsMotionMode::ALL {
                 live.select(mode);
                 live.test_impulse();
+                let mut peak = 0.0_f32;
                 for _ in 0..60 {
                     live.advance(1.0 / 60.0, &asset, &mut p, &cfg);
-                    assert_eq!(p.soft_offsets.breast_l, Default::default());
-                    assert_eq!(p.soft_offsets.breast_r, Default::default());
+                    peak = peak.max(p.soft_offsets.breast_l.disp_m.length());
                 }
+                assert!(peak > 1e-6, "{mode:?}: no breast motion");
             }
         }
-        // Taking the look off resumes from rest, without a stored impulse.
-        let mut live = LiveMotion::default();
-        let mut p = CausalDeformParams::astra();
-        live.test_impulse();
-        live.advance(0.1, &asset, &mut p, &cfg);
-        p = CausalDeformParams::default();
-        let mut calm = LiveMotion::default();
-        let mut q = p.clone();
-        live.advance(STEP, &asset, &mut p, &cfg);
-        calm.advance(STEP, &asset, &mut q, &cfg);
-        assert!(
-            p.soft_offsets
-                .breast_l
-                .disp_m
-                .distance(q.soft_offsets.breast_l.disp_m)
-                < 0.0005
-        );
     }
 }

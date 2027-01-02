@@ -60,6 +60,7 @@ impl Faces {
         let bare = CausalDeformParams {
             hair_style: 0,
             outfit_style: 0,
+            linea: Default::default(),
             wardrobe: Default::default(),
             hair_offsets: Vec::new(),
             ..still.clone()

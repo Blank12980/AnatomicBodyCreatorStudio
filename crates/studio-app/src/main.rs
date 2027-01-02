@@ -40,6 +40,13 @@ struct Cli {
     #[arg(long, conflicts_with = "testbench_ipc")]
     developer: bool,
 
+    /// Load a saved studio model configuration (.json) on startup.
+    #[arg(
+        long,
+        conflicts_with_all = ["testbench_ipc", "capture_dir", "look_sheet", "developer"]
+    )]
+    model: Option<PathBuf>,
+
     /// Render the illustrated looks from every side into this folder with
     /// their models, then exit.
     #[arg(long, conflicts_with_all = ["testbench_ipc", "capture_dir", "developer"])]
@@ -118,12 +125,28 @@ fn main() -> ExitCode {
         height: cli.window_height,
     };
 
+    let initial_model = if let Some(path) = cli.model {
+        match studio_io::load_model_config_from_path(&path) {
+            Ok(model) => Some((path, model)),
+            Err(err) => {
+                eprintln!(
+                    "ERROR: Failed to load model configuration '{}': {err}",
+                    path.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
     if cli.capture_dir.is_none() && cli.look_sheet.is_none() && cli.smoke_frames.is_none() {
         return match boot::run_with_startup_loader(
             overrides,
             has_override_overlay,
             cli.testbench_ipc,
             cli.developer,
+            initial_model,
             hint,
         ) {
             Ok(()) => ExitCode::SUCCESS,
@@ -142,6 +165,9 @@ fn main() -> ExitCode {
         cli.capture_dir,
         hint,
     );
+    if let Some((path, model)) = initial_model {
+        app.apply_startup_model(path, model);
+    }
     if cli.developer {
         app.start_developer();
     }

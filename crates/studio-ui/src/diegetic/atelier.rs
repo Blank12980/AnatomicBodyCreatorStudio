@@ -1,5 +1,6 @@
 //! L3 assembly tools. All pages edit the live character, including the
 //! same L1 parameters as the skeleton panel and the L3 face inspector.
+use super::fitting::{self, ATLAS_PAGE, LINEA_PAGE};
 use super::styling::{self, HairMeasure, CLOSET_PAGE, HAIR_PAGE};
 use super::{tr, CanvasFont, CharacterGender, DiegeticSnapshot, PanelBuilder, SliderId, UiAction};
 use studio_anatomy::blender_asset::atelier::{Digit, Garment, Inlay, Motif};
@@ -55,6 +56,7 @@ pub(super) fn navigation(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot, sub: u8
             (1, tr(lang, "Облик", "Look")),
             (HAIR_PAGE, tr(lang, "Причёска", "Hair")),
             (CLOSET_PAGE, tr(lang, "Гардероб", "Closet")),
+            (LINEA_PAGE, "LINEA"),
             (0, tr(lang, "Мимика", "Emote")),
         ],
         [
@@ -62,6 +64,7 @@ pub(super) fn navigation(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot, sub: u8
             (3, tr(lang, "Костюм", "Costume")),
             (4, tr(lang, "Кисти", "Hands")),
             (2, tr(lang, "Стиль", "Style")),
+            (ATLAS_PAGE, "ATLAS"),
         ],
     ];
     for (line, y) in pages.into_iter().zip([57., 86.]) {
@@ -77,9 +80,11 @@ pub(super) fn draw(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot, sub: u8) {
         4 => hands(p, s),
         HAIR_PAGE => styling::hair(p, s),
         CLOSET_PAGE => styling::closet(p, s),
+        LINEA_PAGE => fitting::wardrobe(p, s),
+        ATLAS_PAGE => fitting::atlas(p, s),
         _ => illustrated(p, s),
     }
-    if matches!(sub, HAIR_PAGE | CLOSET_PAGE) {
+    if matches!(sub, HAIR_PAGE | CLOSET_PAGE | LINEA_PAGE | ATLAS_PAGE) {
         styling::cameras(p, lang);
         return;
     }

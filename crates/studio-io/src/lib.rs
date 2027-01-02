@@ -1,5 +1,6 @@
 pub mod gltf_export;
 pub mod image_loader;
+pub mod model_config;
 
 use std::fmt::Write as _;
 use std::fs;
@@ -10,6 +11,11 @@ pub use gltf_export::{
     validate_vrm_bytes, ExportCharacterBundle, ExportValidationReport, VrmMetadata,
 };
 pub use image_loader::{compute_aspect_fit, decode_image_bytes, load_image_rgba8, DecodedImage};
+pub use model_config::{
+    deserialize_model_config_json, load_model_config_from_path, save_model_config_to_path,
+    serialize_model_config_json, HairStyleKind, OutfitStyleKind, ResolvedStudioModel,
+    StudioModelConfig, MAX_MODEL_CONFIG_BYTES, MODEL_CONFIG_FORMAT, MODEL_CONFIG_SCHEMA_VERSION,
+};
 use studio_schema::{
     CheckResultSummary, SchemaError, StageGateSummary, StageSignoffReport, StudioOverrideBundle,
     TestbenchManifest, UserVerdict,
@@ -26,7 +32,7 @@ pub enum IoError {
     },
     #[error("failed to parse RON manifest: {0}")]
     RonParse(#[from] ron::error::SpannedError),
-    #[error("failed to parse or serialize JSON signoff report at '{path}': {source}")]
+    #[error("failed to parse or serialize JSON at '{path}': {source}")]
     Json {
         path: PathBuf,
         #[source]
@@ -38,6 +44,8 @@ pub enum IoError {
     ImageDecode(String),
     #[error("export validation error: {0}")]
     ExportValidation(String),
+    #[error("invalid model configuration: {0}")]
+    ModelConfig(String),
 }
 
 /// Parses and validates a declarative RON testbench manifest.

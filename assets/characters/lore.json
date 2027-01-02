@@ -1,0 +1,31 @@
+{
+  "ageGroup": "adult",
+  "bodyModels": [
+    { "id": "female", "ru": "Женщина", "en": "Woman" },
+    { "id": "male", "ru": "Мужчина", "en": "Man" }
+  ],
+  "characters": [
+    {
+      "ru": "Ху Тао",
+      "en": "Hu Tao",
+      "classic": "peony",
+      "outfits": [
+        { "id": "peony", "ru": "Пион", "en": "Peony" },
+        { "id": "lotus", "ru": "Лотос", "en": "Lotus" },
+        { "id": "iris", "ru": "Ирис", "en": "Iris" },
+        { "id": "maple", "ru": "Клён", "en": "Maple" }
+      ]
+    },
+    { "ru": "Камелия", "en": "Camellia", "classic": "camellia" },
+    { "ru": "Астра", "en": "Astra", "classic": "astra" },
+    { "ru": "Мира", "en": "Mira", "classic": "mira" }
+  ],
+  "everydayLooks": [
+    { "id": "casual", "ru": "Прогулка", "en": "Casual" },
+    { "id": "street", "ru": "Улица", "en": "Street" },
+    { "id": "cozy", "ru": "Уют", "en": "Cozy" },
+    { "id": "smart", "ru": "Классика", "en": "Smart" },
+    { "id": "active", "ru": "Спорт", "en": "Active" },
+    { "id": "evening", "ru": "Вечер", "en": "Evening" }
+  ]
+}

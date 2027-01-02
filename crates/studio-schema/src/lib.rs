@@ -1,4 +1,5 @@
 pub mod ipc;
+pub mod lore;
 pub mod overrides;
 pub mod studio;
 pub mod testbench;

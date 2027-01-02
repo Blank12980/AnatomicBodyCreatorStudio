@@ -10,6 +10,10 @@ const WIDTH: f32 = 558.0;
 
 pub(super) fn draw(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot) {
     let lang = s.language;
+    if s.show_lore {
+        lore(p, lang);
+        return;
+    }
     p.button(
         [LEFT, 24.0, 130.0, 44.0],
         tr(lang, "← Меню", "← Menu"),
@@ -100,15 +104,142 @@ pub(super) fn draw(p: &mut PanelBuilder<'_>, s: &DiegeticSnapshot) {
         let action = UiAction::ApplyPreset(id);
         p.menu_item([x, y, 273.0, 64.0], title, note, false, action);
     }
-    p.button(
-        [LEFT, 622.0, 552.0, 44.0],
-        tr(lang, "Сброс в базу", "Reset to canon"),
-        false,
-        UiAction::ResetCharacter,
-    );
+    let actions = [
+        (
+            tr(lang, "Загрузить .json", "Import .json"),
+            false,
+            UiAction::ImportModelConfig,
+        ),
+        (
+            tr(lang, "Сброс в базу", "Reset to canon"),
+            false,
+            UiAction::ResetCharacter,
+        ),
+        (
+            tr(lang, "Лор персонажей", "Character lore"),
+            false,
+            UiAction::ShowLore(true),
+        ),
+    ];
+    buttons(p, [LEFT, 622.0, WIDTH, 44.0], actions.into_iter());
     let hashes = format!(
         "L1:{:08X}  L2:{:08X}  L3:{:08X}",
         s.hash_l1, s.hash_l2, s.hash_l3
     );
     p.text([28.0, 682.0], 13.5, CanvasFont::Mono, &hashes, p.pal.muted);
+    if !s.status_line.is_empty() && s.status_line != "Готово · DX12" {
+        let mut status: String = s.status_line.chars().take(30).collect();
+        if s.status_line.chars().count() > 30 {
+            status.push('…');
+        }
+        let color = if s.status_line.starts_with("Ошибка")
+            || s.status_line.starts_with("Error")
+            || s.status_line.starts_with("Import error")
+        {
+            p.pal.accent
+        } else {
+            p.pal.muted
+        };
+        p.text_r([576.0, 682.0], 12.5, CanvasFont::Regular, &status, color);
+    }
+}
+
+fn lore(p: &mut PanelBuilder<'_>, lang: studio_schema::UiLanguage) {
+    use studio_schema::lore::{AgeGroup, PROJECT};
+    p.button(
+        [LEFT, 24., 154., 44.],
+        tr(lang, "← Пресеты", "← Presets"),
+        false,
+        UiAction::ShowLore(false),
+    );
+    p.text(
+        [198., 26.],
+        30.,
+        CanvasFont::Bold,
+        tr(lang, "Лор персонажей", "Character lore"),
+        p.pal.text,
+    );
+    let age = match PROJECT.age_group {
+        AgeGroup::Adult => tr(lang, "18 лет и старше", "18 or older"),
+    };
+    for (x, label) in [
+        (36., tr(lang, "Модель", "Model")),
+        (216., tr(lang, "Образ", "Look")),
+        (410., tr(lang, "Возраст по лору", "Age in lore")),
+    ] {
+        p.text([x, 92.], 16., CanvasFont::Bold, label, p.pal.accent);
+    }
+    let mut i = 0;
+    let mut row = |name: &str, look: &str, classic: bool| {
+        let y = 118. + 34. * i as f32;
+        if i % 2 == 0 {
+            p.fill_rounded_rect(LEFT, y, WIDTH - 6., 34., 6., p.pal.btn_bg);
+        }
+        p.text([36., y + 6.], 17., CanvasFont::Bold, name, p.pal.text);
+        p.text(
+            [216., y + 6.],
+            17.,
+            CanvasFont::Regular,
+            look,
+            if classic { p.pal.accent } else { p.pal.muted },
+        );
+        p.text([410., y + 6.], 17., CanvasFont::Regular, age, p.pal.text);
+        i += 1;
+    };
+    for body in &PROJECT.body_models {
+        row(
+            tr(lang, &body.ru, &body.en),
+            tr(lang, "Базовая модель", "Base model"),
+            false,
+        );
+    }
+    for character in &PROJECT.characters {
+        let name = tr(lang, &character.ru, &character.en);
+        if character.outfits.is_empty() {
+            row(name, tr(lang, "Основной", "Default"), false);
+        }
+        for (j, outfit) in character.outfits.iter().enumerate() {
+            let label = tr(lang, &outfit.ru, &outfit.en);
+            let classic = outfit.id == character.classic;
+            let first = if j == 0 { name } else { "" };
+            if classic {
+                row(
+                    first,
+                    &format!("{label} · {}", tr(lang, "классика", "classic")),
+                    true,
+                );
+            } else {
+                row(first, label, false);
+            }
+        }
+    }
+    for look in &PROJECT.everyday_looks {
+        row(
+            tr(lang, "На каждый день", "Everyday"),
+            tr(lang, &look.ru, &look.en),
+            false,
+        );
+    }
+    p.text(
+        [LEFT, 649.],
+        16.,
+        CanvasFont::Regular,
+        tr(
+            lang,
+            "Эти сведения хранятся только в таблице проекта.",
+            "This information is kept only in the project catalog.",
+        ),
+        p.pal.muted,
+    );
+    p.text(
+        [LEFT, 676.],
+        16.,
+        CanvasFont::Regular,
+        tr(
+            lang,
+            "Возраст по лору не влияет на настройки и экспорт.",
+            "Age in lore does not affect settings or exports.",
+        ),
+        p.pal.muted,
+    );
 }
