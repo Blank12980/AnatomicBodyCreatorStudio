@@ -4,7 +4,7 @@
 
 ## Текущий статус
 
-- **Фаза:** **MVP (`M0`–`M7`) реализован полностью** на **нативном DirectX 12 (`studio-rhi-dx12`)** с реальными скульпт-моделями `Female` / `Male` из Blender (`assets/characters/*.abcs`), 3D-диегетическими панелями интерфейса (`studio-ui::diegetic` + `ab_glyph`) и анимированным лоадером песочных часов (`28/28` автопроверок в `studio-testbench --check all --strict` проходят на `DX12 Native`).
+- **Фаза:** **MVP (`M0`–`M7`) реализован полностью** на **нативном DirectX 12 (`studio-rhi-dx12`)** с реальными скульпт-моделями `Female` / `Male` из Blender (`assets/characters/*.abcs`), 3D-диегетическими панелями интерфейса (`studio-ui::diegetic` + `ab_glyph`) и неблокирующим асинхронным лоадером запуска и операций в стиле `Atelier` (`28/28` автопроверок в `studio-testbench --check all --strict` проходят на `DX12 Native`).
 - **Исходный код:** Cargo workspace из **12 продуктовых крейтов** (`crates/*`) и внешнего контроллера проверки этапов (`tools/studio-testbench`). Зависимости `wgpu` и `egui-wgpu` полностью удалены из workspace.
 
 ## Технологический стек
@@ -50,8 +50,8 @@
 │   ├── studio-rhi-dx12/       # L2: единственный нативный DX12 бэкенд (G-buffer MRT, GTAO, SSR, OIDN, TAA/SMAA/FXAA, DOF, Karis Bloom, AgX, PMREM, 3D UI, Picking, Compute)
 │   ├── studio-render/         # L2: Orbit/Ortho камеры, procedural_textures (PMREM/Sobel), scene_mesh, 21 HLSL SM 5.1 шейдер, графы M0..M7
 │   ├── studio-py/             # L3: CommandQueue + EmbeddedScriptRunner + нативный cdylib PyO3 (character_studio.pyd)
-│   ├── studio-ui/             # L3: canvas (ab_glyph), diegetic 3D UI (7 станций, включая Developer; страницы образа, причёски и гардероба), DX12 Hourglass Loader (2.4 s), темы Testbench
-│   └── studio-app/            # L3: нативная 3D-студия DX12 (без egui/wgpu, .abcs, 3D-панели, async loader, --capture-dir, IPC), motion/ (походка, поворот, мимика)
+│   ├── studio-ui/             # L3: canvas (ab_glyph), diegetic 3D UI (7 станций, включая Developer; страницы образа, причёски и гардероба), Atelier Startup & In-App Loaders, темы Testbench
+│   └── studio-app/            # L3: нативная 3D-студия DX12 (без egui/wgpu, .abcs, 3D-панели, async boot loader + fade-out, --capture-dir, IPC), motion/ (походка, поворот, мимика)
 ├── tools/
 │   ├── studio-testbench/      # Внешний контроллер запуска studio-app, подмены данных и QA (DX12 UI-only + CLI)
 │   └── wardrobe/              # Проверка библиотек LINEA в фоновом Blender

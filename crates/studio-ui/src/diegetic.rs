@@ -2394,7 +2394,7 @@ pub fn build_diegetic_ui(
                         [28.0, 354.0],
                         15.0,
                         CanvasFont::Mono,
-                        "Loader: 2.4s SVG Hourglass (DX12 overlay)",
+                        "Loader: Async DX12 Atelier + Hourglass",
                         pal.muted,
                     );
                 }
@@ -2631,7 +2631,7 @@ pub fn build_diegetic_ui(
                 ("Rig", "85 deform bones + stump caps"),
                 ("Pipeline", "GTAO·SSR·OIDN·TAA/SMAA·AgX·DOF"),
                 ("IBL / Tex", "PMREM Cube · Sobel Normals"),
-                ("Loader", "Native 2.4s SVG Hourglass"),
+                ("Loader", "Async DX12 Atelier + Hourglass"),
             ];
             for (i, (k, v)) in rows.iter().enumerate() {
                 let ry = 198.0 + (i as f32) * 52.0;

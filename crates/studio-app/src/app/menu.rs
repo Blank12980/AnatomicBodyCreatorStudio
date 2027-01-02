@@ -10,14 +10,14 @@ use super::hostess::{Act, Cue, Hostess};
 use super::{LiveMotion, StudioApp};
 
 /// Yaw, pitch, distance and target that hold the panel and the character.
-pub(super) const CAMERA: (f32, f32, f32, Vec3) = (0.18, 0.05, 2.80, Vec3::new(-0.42, 1.015, 0.0));
+pub(crate) const CAMERA: (f32, f32, f32, Vec3) = (0.18, 0.05, 2.80, Vec3::new(-0.42, 1.015, 0.0));
 
 /// The edited character, put aside while the menu has the stage.
-pub(super) struct Desk {
+pub(crate) struct Desk {
     gender: CharacterGender,
-    pub(super) deform: CausalDeformParams,
+    pub(crate) deform: CausalDeformParams,
     motion: LiveMotion,
-    pub(super) view: ViewStageMode,
+    pub(crate) view: ViewStageMode,
     peeler: f32,
 }
 
@@ -42,7 +42,7 @@ fn greeting() -> CausalDeformParams {
 }
 
 /// What a fresh start shows, and what waits behind it.
-pub(super) fn opening() -> (CausalDeformParams, Desk) {
+pub(crate) fn opening() -> (CausalDeformParams, Desk) {
     let desk = Desk {
         gender: CharacterGender::Female,
         deform: heroine(),

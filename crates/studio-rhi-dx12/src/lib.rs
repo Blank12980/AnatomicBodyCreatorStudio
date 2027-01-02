@@ -15,8 +15,9 @@ pub use probes::{
     ShaderValidationSummary,
 };
 pub use renderer::{
-    Dx12SurfaceSession, ReloadableShader, StudioFrameParams, StudioPipelineSources,
-    StudioProceduralTextures,
+    compile_studio_shaders, CompiledStudioShaders, Dx12SurfaceSession, ReloadableShader,
+    StudioFrameParams, StudioInitProgress, StudioPipelineSources, StudioProceduralTextures,
+    STUDIO_INIT_TOTAL_STEPS,
 };
 use thiserror::Error;
 

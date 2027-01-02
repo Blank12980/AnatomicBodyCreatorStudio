@@ -262,6 +262,9 @@ Every interactive component specifies all states: `default`, `hover`, `active`, 
 - **Status / Error Strip:** inline non-modal banner inside the affected surface naming problem + recovery action (e.g., invalid WGSL hot-reload keeps the previous valid frame and shows line/error).
 - **Buttons:** `primary` (solid verdigris accent, dark ink), `secondary` (elevated surface + hairline), `ghost` (transparent until hover). Press feedback `scale(0.97)` over `120ms`; `disabled` at `0.42` opacity with `not-allowed` cursor.
 - **Icons:** custom `1.5px` geometric single-color inline SVG icons (`16px`/`18px`). Zero emoji or Unicode pictograms used as icons.
+- **Startup & In-App Loaders (`studio-ui::loader`):**
+  - *Atelier Startup Loader:* replaces the initial blank/frozen frame. Uses the active theme `canvas` (`#121615` / `#F2F0E9` / HC variants, direct sRGB clear matching `DXGI_FORMAT_R8G8B8A8_UNORM`) with a subtle `48px` drafting grid (`border-subtle`) and corner L-bracket caliper ticks (`border-default`). A centered `540×372` card (`surface`, `1px` `border-default`, `12px` radius; hairline lift on light themes, no shadow on dark) holds a `64×64` anti-aliased SDF hourglass emblem (`accent` sand + `ink-primary` frame) inside a determinate progress ring, title/subtitle, active step label paired with tabular mono `%`, smooth 60 FPS inset accent progress bar, 5-row subsystem checklist (`Done` sage check, `Active` accent ring, `Pending` hollow ring, `Failed` terracotta dot), and GPU adapter/elapsed footer. Transitions into the live 3D studio via a `240ms` quadratic fade-out (`0ms` under `reduced_motion`).
+  - *Atelier In-App Loader:* fullscreen themed scrim (`frame` at ~72% dark / ~62% light) with a centered compact `408×124` card (`surface`, `1px` `border-default`, `12px` radius), rotating indeterminate progress ring around the SDF hourglass, heading, elapsed mono timer, operation reason, and smooth oscillating accent bar.
 
 ### Start menu character
 

@@ -32,6 +32,18 @@ pub(super) struct PaintedAtlas {
 }
 
 impl PaintedAtlas {
+    /// Installs a pre-rendered painted atlas produced on a background boot thread.
+    pub(crate) fn install_precomputed(
+        &mut self,
+        session: &mut Dx12SurfaceSession,
+        key: u32,
+        size: u32,
+        rgba8: Arc<[u8]>,
+    ) {
+        session.update_painted_atlas(size, rgba8);
+        self.uploaded = Some((key, size));
+    }
+
     /// Sliders repaint a half-size atlas while dragging and finish in full.
     pub(super) fn sync(
         &mut self,

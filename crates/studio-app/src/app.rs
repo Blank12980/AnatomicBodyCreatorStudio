@@ -40,9 +40,10 @@ use studio_schema::{
 };
 use studio_ui::diegetic::{Tint, CLOSET_PAGE, HAIR_PAGE};
 use studio_ui::{
-    build_diegetic_ui, build_hourglass_loader_overlay, compute_diegetic_fingerprints,
-    ray_intersect_panel, DiegeticSnapshot, InteractivePanel, LoaderTextureCache, SliderId,
-    StudioFontSet, UiAction,
+    build_atelier_loader_overlay, build_diegetic_ui, build_startup_loader_overlay,
+    compute_diegetic_fingerprints, ray_intersect_panel, BootStageItem, DiegeticSnapshot,
+    InteractivePanel, LoaderTextureCache, LoaderThemeStyle, SliderId, StartupLoaderCache,
+    StartupLoaderSnapshot, StudioFontSet, UiAction, TEX_LOADER_EMBLEM, TEX_STARTUP_LOADER_CARD,
 };
 use tracing::{error, info};
 use winit::application::ApplicationHandler;
@@ -61,6 +62,7 @@ mod looks;
 pub use looks::{parse_view, Subject};
 mod hostess;
 mod menu;
+pub(crate) use menu::Desk;
 #[cfg(test)]
 mod pages;
 mod sculpt;
@@ -68,21 +70,21 @@ mod styling;
 
 const TELEMETRY_INTERVAL: Duration = Duration::from_millis(250);
 
-const SKIN_LIN_PRESETS: [[f32; 4]; 5] = [
+pub(crate) const SKIN_LIN_PRESETS: [[f32; 4]; 5] = [
     [0.91, 0.75, 0.65, 1.0],
     [0.80, 0.56, 0.42, 1.0],
     [0.61, 0.34, 0.22, 1.0],
     [0.37, 0.16, 0.09, 1.0],
     [0.15, 0.06, 0.03, 1.0],
 ];
-const HAIR_LIN_PRESETS: [[f32; 4]; 5] = [
+pub(crate) const HAIR_LIN_PRESETS: [[f32; 4]; 5] = [
     [0.012, 0.016, 0.034, 1.0],
     [0.058, 0.023, 0.016, 1.0],
     [0.52, 0.29, 0.10, 1.0],
     [0.27, 0.03, 0.04, 1.0],
     [0.63, 0.69, 0.81, 1.0],
 ];
-const OUTFIT_LIN_PRESETS: [[f32; 4]; 5] = [
+pub(crate) const OUTFIT_LIN_PRESETS: [[f32; 4]; 5] = [
     [0.021, 0.098, 0.150, 1.0],
     [0.027, 0.034, 0.055, 1.0],
     [0.27, 0.037, 0.048, 1.0],
@@ -104,11 +106,44 @@ const BROW_LIN_PRESETS: [[f32; 4]; 5] = [
     [0.48, 0.50, 0.56, 1.0],
 ];
 
-const fn tr<'a>(lang: UiLanguage, ru: &'a str, en: &'a str) -> &'a str {
+pub(crate) const fn tr<'a>(lang: UiLanguage, ru: &'a str, en: &'a str) -> &'a str {
     match lang {
         UiLanguage::Ru => ru,
         UiLanguage::En => en,
     }
+}
+
+/// Frozen snapshot of the completed startup loader used for the smooth fade-out into the live 3D studio.
+pub(crate) struct StartupFade {
+    pub started_at: Instant,
+    pub duration: Duration,
+    pub title: String,
+    pub subtitle: String,
+    pub active_detail: String,
+    pub stages: Vec<BootStageItem>,
+    pub adapter_name: String,
+    pub boot_elapsed_sec: f32,
+}
+
+/// Pre-evaluated initial studio payload transferred from background boot threads into [`StudioApp`].
+pub(crate) struct BootedPayload {
+    pub female_asset: Arc<SculptedCharacterAsset>,
+    pub male_asset: Arc<SculptedCharacterAsset>,
+    pub overrides: StudioOverrideBundle,
+    pub screen: AppScreen,
+    pub deform: CausalDeformParams,
+    pub desk: Option<menu::Desk>,
+    pub hero: EvaluatedSculptedCharacter,
+    pub causal: CausalHashes,
+    pub scene_mesh: StudioSceneMesh,
+    pub pre_atlas: Option<(u32, u32, Arc<[u8]>)>,
+    pub gpu: GpuState,
+    pub fonts: StudioFontSet,
+    pub startup_loader_cache: StartupLoaderCache,
+    pub startup_fade: Option<StartupFade>,
+    pub ipc_enabled: bool,
+    pub start_developer: bool,
+    pub window_hint: WindowHint,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,7 +213,7 @@ fn developer_capture_stops_after_long_hair_even_on_repeated_exit_events() {
 /// Vertex-only uploads are safe for paused slider edits and live poses if
 /// both the index order and the draw ranges still match the last full upload.
 #[derive(Default)]
-struct UploadedTopology {
+pub(crate) struct UploadedTopology {
     vertices: usize,
     indices: Vec<u32>,
     ranges: Option<studio_rhi::SceneLayerRanges>,
@@ -212,12 +247,12 @@ impl UploadedTopology {
     }
 }
 
-struct GpuState {
-    window: Arc<Window>,
-    session: Dx12SurfaceSession,
+pub(crate) struct GpuState {
+    pub window: Arc<Window>,
+    pub session: Dx12SurfaceSession,
 }
 
-fn studio_model(gender: CharacterGender) -> CausalDeformParams {
+pub(crate) fn studio_model(gender: CharacterGender) -> CausalDeformParams {
     let (lip_tint_strength, blush_intensity) = match gender {
         CharacterGender::Female => (0.36, 0.16),
         CharacterGender::Male => (0.18, 0.07),
@@ -259,7 +294,7 @@ fn canon(gender: CharacterGender) -> CausalDeformParams {
     }
 }
 
-fn find_asset_path(file_name: &str) -> Result<PathBuf, String> {
+pub(crate) fn find_asset_path(file_name: &str) -> Result<PathBuf, String> {
     let mut candidates = vec![
         PathBuf::from("assets").join("characters").join(file_name),
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -405,6 +440,8 @@ pub struct StudioApp {
     status_line: String,
     active_loader: Option<ActiveLoader>,
     forced_loader_shot: Option<(f32, String)>,
+    startup_fade: Option<StartupFade>,
+    startup_loader_cache: StartupLoaderCache,
     taa_frame_index: u32,
     reset_temporal_next: bool,
 
@@ -469,32 +506,8 @@ impl StudioApp {
         });
 
         let is_automated = has_override_overlay || ipc_enabled;
-        let screen = if is_automated && capture_dir.is_none() {
-            AppScreen::Workspace
-        } else {
-            overrides.ux_stage = UxStage::Look5;
-            AppScreen::StartMenu
-        };
-        let mut deform = CausalDeformParams {
-            skin_color_linear: SKIN_LIN_PRESETS[0],
-            hair_style: 2,
-            hair_color_linear: HAIR_LIN_PRESETS[0],
-            outfit_color_linear: OUTFIT_LIN_PRESETS[0],
-            ..studio_model(overrides.rig.gender)
-        };
-        // Sync initial overrides if invoked from testbench
-        if is_automated {
-            deform.elbow_flex_deg = overrides.rig.elbow_flex_deg;
-            deform.shoulder_abduction_deg = overrides.rig.shoulder_abduction_deg;
-            deform.muscle_mass = (overrides.anatomy.muscle_volume_scale - 1.0).clamp(-0.5, 1.0);
-        }
-        let mut desk = None;
-        if screen == AppScreen::StartMenu {
-            overrides.rig.gender = CharacterGender::Female;
-            let (greeting, waiting) = menu::opening();
-            deform = greeting;
-            desk = capture_dir.is_none().then_some(waiting);
-        }
+        let (screen, deform, desk) =
+            Self::initial_screen_state(&mut overrides, is_automated, capture_dir.is_none());
 
         let detail = overrides.render.detail_level;
         let hero = deform_sculpted_character(&female_asset, &deform, detail);
@@ -576,6 +589,8 @@ impl StudioApp {
             status_line: "Готово · DX12".to_owned(),
             active_loader: None,
             forced_loader_shot: None,
+            startup_fade: None,
+            startup_loader_cache: StartupLoaderCache::default(),
             taa_frame_index: 0,
             reset_temporal_next: true,
             developer: None,
@@ -2929,6 +2944,180 @@ impl StudioApp {
         }
     }
 
+    pub(crate) fn initial_screen_state(
+        overrides: &mut StudioOverrideBundle,
+        is_automated: bool,
+        with_desk: bool,
+    ) -> (AppScreen, CausalDeformParams, Option<menu::Desk>) {
+        let screen = if is_automated && with_desk {
+            AppScreen::Workspace
+        } else {
+            overrides.ux_stage = UxStage::Look5;
+            AppScreen::StartMenu
+        };
+        let mut deform = CausalDeformParams {
+            skin_color_linear: SKIN_LIN_PRESETS[0],
+            hair_style: 2,
+            hair_color_linear: HAIR_LIN_PRESETS[0],
+            outfit_color_linear: OUTFIT_LIN_PRESETS[0],
+            ..studio_model(overrides.rig.gender)
+        };
+        if is_automated {
+            deform.elbow_flex_deg = overrides.rig.elbow_flex_deg;
+            deform.shoulder_abduction_deg = overrides.rig.shoulder_abduction_deg;
+            deform.muscle_mass = (overrides.anatomy.muscle_volume_scale - 1.0).clamp(-0.5, 1.0);
+        }
+        let mut desk = None;
+        if screen == AppScreen::StartMenu {
+            overrides.rig.gender = CharacterGender::Female;
+            let (greeting, waiting) = menu::opening();
+            deform = greeting;
+            desk = with_desk.then_some(waiting);
+        }
+        (screen, deform, desk)
+    }
+
+    /// Constructs a live [`StudioApp`] from assets and GPU pipelines prepared by the startup loader.
+    pub(crate) fn from_booted(mut payload: BootedPayload) -> Result<Self, String> {
+        let mut camera = OrbitCamera::default();
+        camera.set_fov_deg(36.0);
+        if payload.screen == AppScreen::StartMenu {
+            let (yaw, pitch, distance, target) = menu::CAMERA;
+            camera.fly_to_custom(yaw, pitch, distance, target, 0.0);
+        } else {
+            camera.fly_to(payload.overrides.camera_preset, 0.0);
+        }
+
+        let compiled_graph = build_stage_render_graph(payload.overrides.isolation.stage_id()).ok();
+        let mut uploaded = UploadedTopology::default();
+        if !payload.start_developer {
+            uploaded
+                .update(&mut payload.gpu.session, payload.scene_mesh)
+                .map_err(|e| format!("Initial DX12 scene upload failed: {e}"))?;
+        }
+        let mut atlas = looks::PaintedAtlas::default();
+        if let Some((key, size, rgba8)) = payload.pre_atlas {
+            if !payload.start_developer {
+                atlas.install_precomputed(&mut payload.gpu.session, key, size, rgba8);
+            }
+        }
+        if payload.startup_fade.is_none() {
+            payload.gpu.session.free_texture(TEX_STARTUP_LOADER_CARD);
+            payload.gpu.session.free_texture(TEX_LOADER_EMBLEM);
+        }
+
+        let ipc_rx = payload.ipc_enabled.then(IpcReceiver::spawn_stdin_reader);
+        let now = Instant::now();
+        let mut app = Self {
+            overrides: payload.overrides,
+            ipc_enabled: payload.ipc_enabled,
+            ipc_rx,
+            camera,
+            telemetry: FrameTelemetry::default(),
+            compiled_graph,
+            gpu: Some(payload.gpu),
+            fonts: payload.fonts,
+            loader_cache: LoaderTextureCache::default(),
+            female_asset: payload.female_asset,
+            male_asset: payload.male_asset,
+            deform: payload.deform,
+            hero: payload.hero,
+            twin_male: None,
+            dirty_mesh: payload.start_developer,
+            dirty_character: payload.start_developer,
+            started_at: now,
+            last_frame_at: now,
+            last_telemetry_at: now - TELEMETRY_INTERVAL,
+            frames_rendered: 0,
+            smoke_frames: None,
+            window_hint: payload.window_hint,
+            screen: payload.screen,
+            settings_tab: SettingsTab::Graphics,
+            workspace_tab: WorkspaceLayerTab::L1Skeleton,
+            sub_tabs: [0; 5],
+            view_mode: ViewStageMode::Single,
+            language: UiLanguage::Ru,
+            shadows_enabled: true,
+            ssao_enabled: true,
+            ssr_enabled: true,
+            bloom_enabled: true,
+            dof_enabled: false,
+            oidn_enabled: true,
+            normal_maps_enabled: true,
+            auto_exposure_enabled: true,
+            dust_enabled: true,
+            show_grid: true,
+            show_xray: false,
+            show_tension: false,
+            skin_preset: 0,
+            hair_preset: 0,
+            outfit_preset: 0,
+            lip_color_preset: 1,
+            right_hand: false,
+            edit_tips: false,
+            edit_dye: Dye::Top,
+            brow_color_preset: 0,
+            light_azimuth_deg: 32.0,
+            outline_px: 1.15,
+            peeler: 1.0,
+            divider: 0.5,
+            last_picked: "—".to_owned(),
+            status_line: "Готово · DX12".to_owned(),
+            active_loader: None,
+            forced_loader_shot: None,
+            startup_fade: payload.startup_fade,
+            startup_loader_cache: payload.startup_loader_cache,
+            taa_frame_index: 0,
+            reset_temporal_next: true,
+            developer: None,
+            desk: payload.desk,
+            hostess: hostess::Hostess::default(),
+            assembly: assembly::Assembly::default(),
+            causal: payload.causal,
+            motion: LiveMotion::default(),
+            soft_cfg: SoftTissuePhysicsConfig::default(),
+            uploaded,
+            physics_frozen_for_shot: false,
+            capture_plan: None,
+            panels: Vec::new(),
+            preview: false,
+            atlas,
+            look_sheet: None,
+            hovered_hit: None,
+            active_slider: None,
+            cursor_px: [0.0, 0.0],
+            cursor_inside: false,
+            cursor_stirred: false,
+            orbit_dragging: false,
+            pan_dragging: false,
+            pointer_moved_while_down: false,
+            pending_pick_uv: None,
+            ui_panel_fps: [0; 4],
+            last_ui_fps_tick: u32::MAX,
+            last_ui_telemetry: (0, 0, 0),
+            exit_error: None,
+        };
+        if payload.start_developer {
+            app.enter_developer();
+        }
+        if app.ipc_enabled {
+            if let Some(gpu) = &app.gpu {
+                emit_ipc_message(&AppToTestbenchMessage::Ready {
+                    pid: std::process::id(),
+                    adapter: gpu.session.adapter_info.name.clone(),
+                    backend: gpu.session.adapter_info.backend.label().to_owned(),
+                    surface_size: [gpu.session.width, gpu.session.height],
+                    isolation: app.overrides.isolation,
+                    preset_name: app.overrides.preset_name.clone(),
+                });
+            }
+        }
+        if let Some(gpu) = &app.gpu {
+            info!(adapter = %gpu.session.adapter_info.name, "studio-app native DX12 booted via async loader");
+        }
+        Ok(app)
+    }
+
     fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         let frame_dt = (now - self.last_frame_at).as_secs_f32();
@@ -3159,28 +3348,83 @@ impl StudioApp {
         });
 
         let dpr = gpu.window.scale_factor() as f32;
+        let active_theme = self.overrides.theme;
+        let active_accent_hex = self.overrides.accent.resolve_hex(active_theme).to_owned();
+        let active_lang = self.language;
+        let reduced_motion = self.overrides.reduced_motion;
+
         let loader_batch = if let Some((t_sec, ref reason)) = self.forced_loader_shot {
-            Some(build_hourglass_loader_overlay(
+            Some(build_atelier_loader_overlay(
                 w,
                 h,
                 dpr,
-                t_sec,
                 reason,
+                LoaderThemeStyle {
+                    theme: active_theme,
+                    accent_hex: &active_accent_hex,
+                    language: active_lang,
+                    reduced_motion,
+                    elapsed_sec: t_sec,
+                },
                 &self.fonts,
                 &mut self.loader_cache,
             ))
-        } else {
-            self.active_loader.as_ref().map(|loader| {
-                build_hourglass_loader_overlay(
+        } else if let Some(ref loader) = self.active_loader {
+            if self.startup_fade.take().is_some() {
+                gpu.session.free_texture(TEX_STARTUP_LOADER_CARD);
+                gpu.session.free_texture(TEX_LOADER_EMBLEM);
+                self.loader_cache = LoaderTextureCache::default();
+            }
+            Some(build_atelier_loader_overlay(
+                w,
+                h,
+                dpr,
+                &loader.reason,
+                LoaderThemeStyle {
+                    theme: active_theme,
+                    accent_hex: &active_accent_hex,
+                    language: active_lang,
+                    reduced_motion,
+                    elapsed_sec: loader.started_at.elapsed().as_secs_f32(),
+                },
+                &self.fonts,
+                &mut self.loader_cache,
+            ))
+        } else if let Some(ref fade) = self.startup_fade {
+            let t = (fade.started_at.elapsed().as_secs_f32() / fade.duration.as_secs_f32())
+                .clamp(0.0, 1.0);
+            if t >= 1.0 {
+                gpu.session.free_texture(TEX_STARTUP_LOADER_CARD);
+                gpu.session.free_texture(TEX_LOADER_EMBLEM);
+                self.loader_cache = LoaderTextureCache::default();
+                self.startup_fade = None;
+                None
+            } else {
+                let alpha = (1.0 - t) * (1.0 - t);
+                let snap = StartupLoaderSnapshot {
+                    title: &fade.title,
+                    subtitle: &fade.subtitle,
+                    active_detail: &fade.active_detail,
+                    progress: 1.0,
+                    stages: &fade.stages,
+                    adapter_name: &fade.adapter_name,
+                    elapsed_sec: fade.boot_elapsed_sec,
+                    theme: active_theme,
+                    accent_hex: &active_accent_hex,
+                    reduced_motion,
+                    fade_alpha: alpha,
+                };
+                Some(build_startup_loader_overlay(
                     w,
                     h,
                     dpr,
-                    loader.started_at.elapsed().as_secs_f32(),
-                    &loader.reason,
+                    &snap,
                     &self.fonts,
-                    &mut self.loader_cache,
-                )
-            })
+                    &mut self.startup_loader_cache,
+                ))
+            }
+        } else {
+            None
         };
 
         let stage_half_ext = if self.view_mode == ViewStageMode::Triad {
@@ -3417,6 +3661,23 @@ impl StudioApp {
                 event_loop.exit();
             }
         }
+    }
+
+    pub(crate) fn take_exit_error(&mut self) -> Option<String> {
+        self.exit_error.take()
+    }
+
+    pub(crate) fn handle_window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        self.window_event(event_loop, window_id, event);
+    }
+
+    pub(crate) fn handle_about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.about_to_wait(event_loop);
     }
 }
 

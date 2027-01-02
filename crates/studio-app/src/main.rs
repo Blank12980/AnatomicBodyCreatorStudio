@@ -1,4 +1,5 @@
 mod app;
+mod boot;
 mod ipc;
 mod motion;
 
@@ -116,6 +117,22 @@ fn main() -> ExitCode {
         width: cli.window_width,
         height: cli.window_height,
     };
+
+    if cli.capture_dir.is_none() && cli.look_sheet.is_none() && cli.smoke_frames.is_none() {
+        return match boot::run_with_startup_loader(
+            overrides,
+            has_override_overlay,
+            cli.testbench_ipc,
+            cli.developer,
+            hint,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("ERROR: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
     let mut app = StudioApp::new(
         overrides,

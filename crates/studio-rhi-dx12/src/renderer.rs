@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytemuck::{cast_slice, Pod, Zeroable};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -630,6 +631,279 @@ struct TexEntry {
     _resource: ID3D12Resource,
 }
 
+/// Number of incremental GPU initialization steps performed by [`Dx12SurfaceSession::step_studio_init`].
+pub const STUDIO_INIT_TOTAL_STEPS: usize = 4;
+
+/// Progress returned by [`Dx12SurfaceSession::step_studio_init`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StudioInitProgress {
+    InProgress {
+        completed_steps: usize,
+        total_steps: usize,
+    },
+    Ready,
+}
+
+/// Pre-compiled HLSL SM 5.1 bytecodes produced on background threads by [`compile_studio_shaders`].
+pub struct CompiledStudioShaders {
+    bytecodes: BTreeMap<&'static str, Vec<u8>>,
+    reloadable: OwnedShaderSources,
+}
+
+struct StudioInitBuilder {
+    step: usize,
+    compiled: CompiledStudioShaders,
+    msaa_samples: u32,
+    // Step 0 -> 1 (groups 1..=5)
+    shadow_rs: Option<ID3D12RootSignature>,
+    shadow_pso: Option<ID3D12PipelineState>,
+    grid_rs: Option<ID3D12RootSignature>,
+    grid_pso: Option<ID3D12PipelineState>,
+    grid_msaa_pso: Option<ID3D12PipelineState>,
+    char_rs: Option<ID3D12RootSignature>,
+    char_pso: Option<ID3D12PipelineState>,
+    char_msaa_pso: Option<ID3D12PipelineState>,
+    outline_rs: Option<ID3D12RootSignature>,
+    outline_pso: Option<ID3D12PipelineState>,
+    outline_msaa_pso: Option<ID3D12PipelineState>,
+    diegetic_rs: Option<ID3D12RootSignature>,
+    diegetic_solid_pso: Option<ID3D12PipelineState>,
+    diegetic_screen_pso: Option<ID3D12PipelineState>,
+    diegetic_solid_msaa_pso: Option<ID3D12PipelineState>,
+    diegetic_screen_msaa_pso: Option<ID3D12PipelineState>,
+    // Step 1 -> 2 (groups 6..=11)
+    gtao_rs: Option<ID3D12RootSignature>,
+    gtao_pso: Option<ID3D12PipelineState>,
+    aobl_pso: Option<ID3D12PipelineState>,
+    ssr_compose_rs: Option<ID3D12RootSignature>,
+    ssr_pso: Option<ID3D12PipelineState>,
+    compose_pso: Option<ID3D12PipelineState>,
+    oidn_rs: Option<ID3D12RootSignature>,
+    oidn_pso: Option<ID3D12PipelineState>,
+    taa_rs: Option<ID3D12RootSignature>,
+    taa_pso: Option<ID3D12PipelineState>,
+    dof_rs: Option<ID3D12RootSignature>,
+    coc_pso: Option<ID3D12PipelineState>,
+    dof_pso: Option<ID3D12PipelineState>,
+    bloom_rs: Option<ID3D12RootSignature>,
+    bloom_down_pso: Option<ID3D12PipelineState>,
+    bloom_up_pso: Option<ID3D12PipelineState>,
+    bloom_streak_pso: Option<ID3D12PipelineState>,
+    // Step 2 -> 3 (groups 12..=16)
+    post_rs: Option<ID3D12RootSignature>,
+    post_pso: Option<ID3D12PipelineState>,
+    aa_rs: Option<ID3D12RootSignature>,
+    fxaa_pso: Option<ID3D12PipelineState>,
+    smaa_edge_pso: Option<ID3D12PipelineState>,
+    smaa_weight_pso: Option<ID3D12PipelineState>,
+    smaa_blend_pso: Option<ID3D12PipelineState>,
+    ui_composite_pso: Option<ID3D12PipelineState>,
+    depth_copy_rs: Option<ID3D12RootSignature>,
+    depth_copy_pso: Option<ID3D12PipelineState>,
+    depth_copy_msaa_pso: Option<ID3D12PipelineState>,
+    depth_resolve_msaa_rs: Option<ID3D12RootSignature>,
+    depth_resolve_msaa_pso: Option<ID3D12PipelineState>,
+    dust_rs: Option<ID3D12RootSignature>,
+    dust_pso: Option<ID3D12PipelineState>,
+    pick_rs: Option<ID3D12RootSignature>,
+    pick_pso: Option<ID3D12PipelineState>,
+    pencil_rs: Option<ID3D12RootSignature>,
+    pencil_pso: Option<ID3D12PipelineState>,
+}
+
+impl StudioInitBuilder {
+    fn new(compiled: CompiledStudioShaders) -> Self {
+        Self {
+            step: 0,
+            compiled,
+            msaa_samples: 1,
+            shadow_rs: None,
+            shadow_pso: None,
+            grid_rs: None,
+            grid_pso: None,
+            grid_msaa_pso: None,
+            char_rs: None,
+            char_pso: None,
+            char_msaa_pso: None,
+            outline_rs: None,
+            outline_pso: None,
+            outline_msaa_pso: None,
+            diegetic_rs: None,
+            diegetic_solid_pso: None,
+            diegetic_screen_pso: None,
+            diegetic_solid_msaa_pso: None,
+            diegetic_screen_msaa_pso: None,
+            gtao_rs: None,
+            gtao_pso: None,
+            aobl_pso: None,
+            ssr_compose_rs: None,
+            ssr_pso: None,
+            compose_pso: None,
+            oidn_rs: None,
+            oidn_pso: None,
+            taa_rs: None,
+            taa_pso: None,
+            dof_rs: None,
+            coc_pso: None,
+            dof_pso: None,
+            bloom_rs: None,
+            bloom_down_pso: None,
+            bloom_up_pso: None,
+            bloom_streak_pso: None,
+            post_rs: None,
+            post_pso: None,
+            aa_rs: None,
+            fxaa_pso: None,
+            smaa_edge_pso: None,
+            smaa_weight_pso: None,
+            smaa_blend_pso: None,
+            ui_composite_pso: None,
+            depth_copy_rs: None,
+            depth_copy_pso: None,
+            depth_copy_msaa_pso: None,
+            depth_resolve_msaa_rs: None,
+            depth_resolve_msaa_pso: None,
+            dust_rs: None,
+            dust_pso: None,
+            pick_rs: None,
+            pick_pso: None,
+            pencil_rs: None,
+            pencil_pso: None,
+        }
+    }
+
+    fn bc(&self, key: &'static str) -> &[u8] {
+        self.compiled
+            .bytecodes
+            .get(key)
+            .map(Vec::as_slice)
+            .expect("compiled shader present")
+    }
+}
+
+/// Compiles all 42 runtime HLSL SM 5.1 stages in parallel, reporting progress after each stage.
+pub fn compile_studio_shaders(
+    sources: StudioPipelineSources<'_>,
+    on_stage_compiled: impl Fn(usize, usize, &'static str) + Send + Sync,
+) -> Result<CompiledStudioShaders, Dx12Error> {
+    let all_specs: [(&'static str, &str, &str, &str); 42] = [
+        ("shadow_vs", sources.shadow_depth, "vs_main", "vs_5_1"),
+        ("grid_vs", sources.grid, "vs_main", "vs_5_1"),
+        ("grid_ps", sources.grid, "ps_main", "ps_5_1"),
+        ("char_vs", sources.character_pbr_npr, "vs_main", "vs_5_1"),
+        ("char_ps", sources.character_pbr_npr, "ps_main", "ps_5_1"),
+        ("outline_vs", sources.outline_npr, "vs_main", "vs_5_1"),
+        ("outline_ps", sources.outline_npr, "ps_main", "ps_5_1"),
+        ("diegetic_vs", sources.diegetic_ui_3d, "vs_main", "vs_5_1"),
+        ("diegetic_ps", sources.diegetic_ui_3d, "ps_main", "ps_5_1"),
+        ("gtao_vs", sources.ssao, "vs_main", "vs_5_1"),
+        ("gtao_ps", sources.ssao, "ps_main", "ps_5_1"),
+        ("aobl_ps", sources.ssao, "ps_bilateral", "ps_5_1"),
+        ("ssr_vs", sources.ssr_compose, "vs_main", "vs_5_1"),
+        ("ssr_ps", sources.ssr_compose, "ps_ssr", "ps_5_1"),
+        ("compose_ps", sources.ssr_compose, "ps_compose", "ps_5_1"),
+        ("oidn_vs", sources.oidn_denoise, "vs_main", "vs_5_1"),
+        ("oidn_ps", sources.oidn_denoise, "ps_main", "ps_5_1"),
+        ("taa_vs", sources.taa, "vs_main", "vs_5_1"),
+        ("taa_ps", sources.taa, "ps_main", "ps_5_1"),
+        ("dof_vs", sources.dof, "vs_main", "vs_5_1"),
+        ("coc_ps", sources.dof, "ps_coc", "ps_5_1"),
+        ("dof_ps", sources.dof, "ps_dof", "ps_5_1"),
+        ("bloom_vs", sources.bloom_streak, "vs_main", "vs_5_1"),
+        ("bloom_down_ps", sources.bloom_streak, "ps_down", "ps_5_1"),
+        ("bloom_up_ps", sources.bloom_streak, "ps_up", "ps_5_1"),
+        (
+            "bloom_streak_ps",
+            sources.bloom_streak,
+            "ps_streak",
+            "ps_5_1",
+        ),
+        ("post_vs", sources.post_process, "vs_main", "vs_5_1"),
+        ("post_ps", sources.post_process, "ps_main", "ps_5_1"),
+        ("aa_vs", sources.aa_post, "vs_main", "vs_5_1"),
+        ("fxaa_ps", sources.aa_post, "ps_fxaa", "ps_5_1"),
+        ("smaa_edge_ps", sources.aa_post, "ps_smaa_edge", "ps_5_1"),
+        (
+            "smaa_weight_ps",
+            sources.aa_post,
+            "ps_smaa_weight",
+            "ps_5_1",
+        ),
+        ("smaa_blend_ps", sources.aa_post, "ps_smaa_blend", "ps_5_1"),
+        ("depth_copy_ps", sources.aa_post, "ps_depth_copy", "ps_5_1"),
+        (
+            "depth_resolve_msaa_ps",
+            sources.aa_post,
+            "ps_depth_resolve_msaa",
+            "ps_5_1",
+        ),
+        (
+            "ui_composite_ps",
+            sources.aa_post,
+            "ps_ui_composite",
+            "ps_5_1",
+        ),
+        ("dust_vs", sources.studio_dust, "vs_main", "vs_5_1"),
+        ("dust_ps", sources.studio_dust, "ps_main", "ps_5_1"),
+        ("pick_vs", sources.picking, "vs_main", "vs_5_1"),
+        ("pick_ps", sources.picking, "ps_main", "ps_5_1"),
+        ("pencil_vs", sources.pencil, "vs_main", "vs_5_1"),
+        ("pencil_ps", sources.pencil, "ps_main", "ps_5_1"),
+    ];
+    let total = all_specs.len();
+    let workers = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZeroUsize::get)
+        .saturating_sub(2)
+        .clamp(2, 6);
+    let chunk_sz = total.div_ceil(workers);
+    let done = AtomicUsize::new(0);
+    let cb = &on_stage_compiled;
+    let done_ref = &done;
+
+    type CompiledChunk = Result<Vec<(&'static str, Vec<u8>)>, Dx12Error>;
+    let compiled_chunks: Vec<CompiledChunk> = std::thread::scope(|scope| {
+        let handles: Vec<_> = all_specs
+            .chunks(chunk_sz)
+            .map(|chunk| {
+                scope.spawn(move || -> CompiledChunk {
+                    let mut out = Vec::with_capacity(chunk.len());
+                    for &(lbl, src, entry, target) in chunk {
+                        let bc = compile_hlsl(src, entry, target, lbl)?;
+                        let n = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                        cb(n, total, lbl);
+                        out.push((lbl, bc));
+                    }
+                    Ok(out)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join().unwrap_or_else(|_| {
+                    Err(Dx12Error::Other("HLSL compile thread panicked".to_owned()))
+                })
+            })
+            .collect()
+    });
+    let mut bytecodes: BTreeMap<&'static str, Vec<u8>> = BTreeMap::new();
+    for res in compiled_chunks {
+        for (k, v) in res? {
+            bytecodes.insert(k, v);
+        }
+    }
+    Ok(CompiledStudioShaders {
+        bytecodes,
+        reloadable: OwnedShaderSources {
+            grid: sources.grid.to_owned(),
+            character: sources.character_pbr_npr.to_owned(),
+            outline: sources.outline_npr.to_owned(),
+            diegetic: sources.diegetic_ui_3d.to_owned(),
+            post: sources.post_process.to_owned(),
+        },
+    })
+}
+
 /// Complete native DirectX 12 (`ID3D12Device` / `DXGI` / HLSL SM 5.1) windowed renderer.
 pub struct Dx12SurfaceSession {
     dev: Dx12Device,
@@ -657,6 +931,7 @@ pub struct Dx12SurfaceSession {
     tex_map: BTreeMap<u64, TexEntry>,
     free_srv_slots: Vec<u32>,
     capture_readback: Option<(ID3D12Resource, usize, u32, u32)>,
+    pending_studio_init: Option<Box<StudioInitBuilder>>,
     studio: Option<StudioPipelines>,
     pub width: u32,
     pub height: u32,
@@ -1955,6 +2230,7 @@ fn create_core_session(
         tex_map: BTreeMap::new(),
         free_srv_slots,
         capture_readback: None,
+        pending_studio_init: None,
         studio: None,
         width: w,
         height: h,
@@ -1973,6 +2249,1099 @@ impl Dx12SurfaceSession {
         create_core_session(wh, width, height, overlay_hlsl)
     }
 
+    /// Returns `true` once all full studio DX12 pipelines and targets are initialized.
+    #[must_use]
+    pub fn is_studio_ready(&self) -> bool {
+        self.studio.is_some()
+    }
+
+    /// Starts incremental 4-step studio pipeline initialization from pre-compiled HLSL bytecodes.
+    pub fn begin_studio_init(&mut self, compiled: CompiledStudioShaders) {
+        self.pending_studio_init = Some(Box::new(StudioInitBuilder::new(compiled)));
+    }
+
+    /// Advances incremental studio initialization by one step so UI loader frames keep rendering.
+    pub fn step_studio_init(
+        &mut self,
+        proc_tex: &StudioProceduralTextures<'_>,
+    ) -> Result<StudioInitProgress, Dx12Error> {
+        if self.studio.is_some() {
+            return Ok(StudioInitProgress::Ready);
+        }
+        let Some(builder) = self.pending_studio_init.as_mut() else {
+            return Err(Dx12Error::Other(
+                "step_studio_init called before begin_studio_init".to_owned(),
+            ));
+        };
+        let device = self.dev.device.clone();
+        let elems = gpu_vertex_input_layout();
+
+        match builder.step {
+            0 => {
+                let msaa_samples = query_msaa_sample_count(&device);
+                builder.msaa_samples = msaa_samples;
+
+                // 1. Shadow depth
+                let shadow_rs = serialize_graphics_rs(
+                    &device,
+                    &[root_cbv(0, D3D12_SHADER_VISIBILITY_VERTEX)],
+                    &[],
+                )?;
+                let shadow_pso = build_graphics_pso(
+                    &device,
+                    &shadow_rs,
+                    builder.bc("shadow_vs"),
+                    None,
+                    &elems,
+                    PsoOptions {
+                        rtv_formats: &[],
+                        dsv_format: DXGI_FORMAT_D32_FLOAT,
+                        depth_enable: true,
+                        depth_write: true,
+                        depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
+                        cull_mode: D3D12_CULL_MODE_NONE,
+                        front_ccw: true,
+                        blend: BlendMode::Opaque,
+                        depth_bias: 900,
+                        slope_bias: 1.6,
+                        sample_count: 1,
+                    },
+                    "shadow_depth",
+                )?;
+
+                // 2. Spatial grid (3 MRTs + SV_Depth, 1× and optional 4× MSAA)
+                let gr_r0 = srv_range(0);
+                let gr_r1 = srv_range(1);
+                let grid_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_ALL),
+                        root_cbv(1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_cbv(2, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_cbv(3, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_cbv(4, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&gr_r0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&gr_r1, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[static_linear_clamp_sampler(0), static_shadow_cmp_sampler(1)],
+                )?;
+                let grid_opts = PsoOptions {
+                    rtv_formats: &GBUF_RTV_FORMATS,
+                    dsv_format: DXGI_FORMAT_D32_FLOAT,
+                    depth_enable: true,
+                    depth_write: true,
+                    depth_func: D3D12_COMPARISON_FUNC_ALWAYS,
+                    cull_mode: D3D12_CULL_MODE_NONE,
+                    front_ccw: true,
+                    blend: BlendMode::Opaque,
+                    depth_bias: 0,
+                    slope_bias: 0.0,
+                    sample_count: 1,
+                };
+                let grid_pso = build_graphics_pso(
+                    &device,
+                    &grid_rs,
+                    builder.bc("grid_vs"),
+                    Some(builder.bc("grid_ps")),
+                    &[],
+                    grid_opts,
+                    "spatial_grid",
+                )?;
+                let grid_msaa_pso = if msaa_samples > 1 {
+                    Some(build_graphics_pso(
+                        &device,
+                        &grid_rs,
+                        builder.bc("grid_vs"),
+                        Some(builder.bc("grid_ps")),
+                        &[],
+                        grid_opts.with_samples(msaa_samples),
+                        "spatial_grid_msaa",
+                    )?)
+                } else {
+                    None
+                };
+
+                // 3. Character PBR/NPR (3 MRTs + PMREM Cube + Sobel micro-normals + painted atlas, 1× and 4× MSAA)
+                let (cr0, cr1, cr2, cr3, cr4, cr5) = (
+                    srv_range(0),
+                    srv_range(1),
+                    srv_range(2),
+                    srv_range(3),
+                    srv_range(4),
+                    srv_range(5),
+                );
+                let char_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_ALL),
+                        root_cbv(1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_cbv(2, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_cbv(3, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_cbv(4, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&cr0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&cr1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&cr2, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&cr3, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&cr4, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&cr5, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[
+                        static_shadow_cmp_sampler(0),
+                        static_linear_wrap_sampler(1),
+                        static_aniso_clamp_sampler(2, 16, -0.25),
+                    ],
+                )?;
+                let char_opts = PsoOptions {
+                    rtv_formats: &GBUF_RTV_FORMATS,
+                    dsv_format: DXGI_FORMAT_D32_FLOAT,
+                    depth_enable: true,
+                    depth_write: true,
+                    depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
+                    cull_mode: D3D12_CULL_MODE_NONE,
+                    front_ccw: true,
+                    blend: BlendMode::Opaque,
+                    depth_bias: 0,
+                    slope_bias: 0.0,
+                    sample_count: 1,
+                };
+                let char_pso = build_graphics_pso(
+                    &device,
+                    &char_rs,
+                    builder.bc("char_vs"),
+                    Some(builder.bc("char_ps")),
+                    &elems,
+                    char_opts,
+                    "character_pbr_npr",
+                )?;
+                let char_msaa_pso = if msaa_samples > 1 {
+                    Some(build_graphics_pso(
+                        &device,
+                        &char_rs,
+                        builder.bc("char_vs"),
+                        Some(builder.bc("char_ps")),
+                        &elems,
+                        char_opts.with_samples(msaa_samples),
+                        "character_pbr_npr_msaa",
+                    )?)
+                } else {
+                    None
+                };
+
+                // 4. Inverted-hull Anime outline (3 MRTs, 1× and 4× MSAA)
+                let outline_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_VERTEX),
+                        root_cbv(1, D3D12_SHADER_VISIBILITY_ALL),
+                    ],
+                    &[],
+                )?;
+                let outline_opts = PsoOptions {
+                    rtv_formats: &GBUF_RTV_FORMATS,
+                    dsv_format: DXGI_FORMAT_D32_FLOAT,
+                    depth_enable: true,
+                    depth_write: true,
+                    depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
+                    cull_mode: D3D12_CULL_MODE_FRONT,
+                    front_ccw: true,
+                    blend: BlendMode::Opaque,
+                    depth_bias: 0,
+                    slope_bias: 0.0,
+                    sample_count: 1,
+                };
+                let outline_pso = build_graphics_pso(
+                    &device,
+                    &outline_rs,
+                    builder.bc("outline_vs"),
+                    Some(builder.bc("outline_ps")),
+                    &elems,
+                    outline_opts,
+                    "outline_npr",
+                )?;
+                let outline_msaa_pso = if msaa_samples > 1 {
+                    Some(build_graphics_pso(
+                        &device,
+                        &outline_rs,
+                        builder.bc("outline_vs"),
+                        Some(builder.bc("outline_ps")),
+                        &elems,
+                        outline_opts.with_samples(msaa_samples),
+                        "outline_npr_msaa",
+                    )?)
+                } else {
+                    None
+                };
+
+                // 5. Diegetic 3D UI housings/knobs/cubes + screen quads (16× anisotropic mipmapped)
+                let ui_r0 = srv_range(0);
+                let diegetic_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_ALL),
+                        root_cbv(1, D3D12_SHADER_VISIBILITY_ALL),
+                        root_srv_table(&ui_r0, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[static_aniso_clamp_sampler(0, 16, -0.35)],
+                )?;
+                let ui_solid_opts = PsoOptions {
+                    rtv_formats: &UNORM_FMT,
+                    dsv_format: DXGI_FORMAT_D32_FLOAT,
+                    depth_enable: true,
+                    depth_write: true,
+                    depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
+                    cull_mode: D3D12_CULL_MODE_BACK,
+                    front_ccw: true,
+                    blend: BlendMode::Opaque,
+                    depth_bias: 0,
+                    slope_bias: 0.0,
+                    sample_count: 1,
+                };
+                let ui_screen_opts = PsoOptions {
+                    rtv_formats: &UNORM_FMT,
+                    dsv_format: DXGI_FORMAT_D32_FLOAT,
+                    depth_enable: true,
+                    depth_write: false,
+                    depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
+                    cull_mode: D3D12_CULL_MODE_NONE,
+                    front_ccw: true,
+                    blend: BlendMode::Alpha,
+                    depth_bias: 0,
+                    slope_bias: 0.0,
+                    sample_count: 1,
+                };
+                let ui_screen_msaa_opts = PsoOptions {
+                    blend: BlendMode::PremultipliedAlpha,
+                    sample_count: msaa_samples,
+                    ..ui_screen_opts
+                };
+                let diegetic_solid_pso = build_graphics_pso(
+                    &device,
+                    &diegetic_rs,
+                    builder.bc("diegetic_vs"),
+                    Some(builder.bc("diegetic_ps")),
+                    &elems,
+                    ui_solid_opts,
+                    "diegetic_solid",
+                )?;
+                let diegetic_screen_pso = build_graphics_pso(
+                    &device,
+                    &diegetic_rs,
+                    builder.bc("diegetic_vs"),
+                    Some(builder.bc("diegetic_ps")),
+                    &elems,
+                    ui_screen_opts,
+                    "diegetic_screen",
+                )?;
+                let diegetic_solid_msaa_pso = if msaa_samples > 1 {
+                    Some(build_graphics_pso(
+                        &device,
+                        &diegetic_rs,
+                        builder.bc("diegetic_vs"),
+                        Some(builder.bc("diegetic_ps")),
+                        &elems,
+                        ui_solid_opts.with_samples(msaa_samples),
+                        "diegetic_solid_msaa",
+                    )?)
+                } else {
+                    None
+                };
+                let diegetic_screen_msaa_pso = if msaa_samples > 1 {
+                    Some(build_graphics_pso(
+                        &device,
+                        &diegetic_rs,
+                        builder.bc("diegetic_vs"),
+                        Some(builder.bc("diegetic_ps")),
+                        &elems,
+                        ui_screen_msaa_opts,
+                        "diegetic_screen_msaa",
+                    )?)
+                } else {
+                    None
+                };
+
+                builder.shadow_rs = Some(shadow_rs);
+                builder.shadow_pso = Some(shadow_pso);
+                builder.grid_rs = Some(grid_rs);
+                builder.grid_pso = Some(grid_pso);
+                builder.grid_msaa_pso = grid_msaa_pso;
+                builder.char_rs = Some(char_rs);
+                builder.char_pso = Some(char_pso);
+                builder.char_msaa_pso = char_msaa_pso;
+                builder.outline_rs = Some(outline_rs);
+                builder.outline_pso = Some(outline_pso);
+                builder.outline_msaa_pso = outline_msaa_pso;
+                builder.diegetic_rs = Some(diegetic_rs);
+                builder.diegetic_solid_pso = Some(diegetic_solid_pso);
+                builder.diegetic_screen_pso = Some(diegetic_screen_pso);
+                builder.diegetic_solid_msaa_pso = diegetic_solid_msaa_pso;
+                builder.diegetic_screen_msaa_pso = diegetic_screen_msaa_pso;
+                builder.step = 1;
+                Ok(StudioInitProgress::InProgress {
+                    completed_steps: 1,
+                    total_steps: STUDIO_INIT_TOTAL_STEPS,
+                })
+            }
+            1 => {
+                // 6. Multi-slice GTAO + Bilateral Blur
+                let (ao_r0, ao_r1) = (srv_range(0), srv_range(1));
+                let gtao_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&ao_r0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&ao_r1, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[static_point_clamp_sampler(0)],
+                )?;
+                let gtao_pso = build_graphics_pso(
+                    &device,
+                    &gtao_rs,
+                    builder.bc("gtao_vs"),
+                    Some(builder.bc("gtao_ps")),
+                    &[],
+                    fullscreen_pso_opts(&R8_FMT),
+                    "gtao",
+                )?;
+                let aobl_pso = build_graphics_pso(
+                    &device,
+                    &gtao_rs,
+                    builder.bc("gtao_vs"),
+                    Some(builder.bc("aobl_ps")),
+                    &[],
+                    fullscreen_pso_opts(&R8_FMT),
+                    "aobl",
+                )?;
+
+                // 7. SSR + HDR Compose
+                let (sc0, sc1, sc2, sc3, sc4, sc5, sc6) = (
+                    srv_range(0),
+                    srv_range(1),
+                    srv_range(2),
+                    srv_range(3),
+                    srv_range(4),
+                    srv_range(5),
+                    srv_range(6),
+                );
+                let ssr_compose_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&sc0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&sc1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&sc2, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&sc3, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&sc4, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&sc5, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&sc6, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[
+                        static_linear_clamp_sampler(0),
+                        static_point_clamp_sampler(1),
+                        static_linear_wrap_sampler(2),
+                    ],
+                )?;
+                let ssr_pso = build_graphics_pso(
+                    &device,
+                    &ssr_compose_rs,
+                    builder.bc("ssr_vs"),
+                    Some(builder.bc("ssr_ps")),
+                    &[],
+                    fullscreen_pso_opts(&HDR_FMT),
+                    "ssr",
+                )?;
+                let compose_pso = build_graphics_pso(
+                    &device,
+                    &ssr_compose_rs,
+                    builder.bc("ssr_vs"),
+                    Some(builder.bc("compose_ps")),
+                    &[],
+                    fullscreen_pso_opts(&HDR_FMT),
+                    "compose",
+                )?;
+
+                // 8. OIDN A-Trous Denoiser
+                let (oi0, oi1, oi2, oi3) = (srv_range(0), srv_range(1), srv_range(2), srv_range(3));
+                let oidn_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&oi0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&oi1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&oi2, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&oi3, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[
+                        static_linear_clamp_sampler(0),
+                        static_point_clamp_sampler(1),
+                    ],
+                )?;
+                let oidn_pso = build_graphics_pso(
+                    &device,
+                    &oidn_rs,
+                    builder.bc("oidn_vs"),
+                    Some(builder.bc("oidn_ps")),
+                    &[],
+                    fullscreen_pso_opts(&HDR_FMT),
+                    "oidn_denoise",
+                )?;
+
+                // 9. MRT TAA
+                let (ta0, ta1, ta2, ta3) = (srv_range(0), srv_range(1), srv_range(2), srv_range(3));
+                let taa_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&ta0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&ta1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&ta2, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&ta3, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[static_linear_clamp_sampler(0)],
+                )?;
+                let taa_pso = build_graphics_pso(
+                    &device,
+                    &taa_rs,
+                    builder.bc("taa_vs"),
+                    Some(builder.bc("taa_ps")),
+                    &[],
+                    fullscreen_pso_opts(&TAA_RTV_FORMATS),
+                    "taa",
+                )?;
+
+                // 10. Portrait CoC + 44-tap Golden-Angle DOF
+                let (df0, df1) = (srv_range(0), srv_range(1));
+                let dof_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&df0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&df1, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[
+                        static_linear_clamp_sampler(0),
+                        static_point_clamp_sampler(1),
+                    ],
+                )?;
+                let coc_pso = build_graphics_pso(
+                    &device,
+                    &dof_rs,
+                    builder.bc("dof_vs"),
+                    Some(builder.bc("coc_ps")),
+                    &[],
+                    fullscreen_pso_opts(&HDR_FMT),
+                    "coc",
+                )?;
+                let dof_pso = build_graphics_pso(
+                    &device,
+                    &dof_rs,
+                    builder.bc("dof_vs"),
+                    Some(builder.bc("dof_ps")),
+                    &[],
+                    fullscreen_pso_opts(&HDR_FMT),
+                    "dof",
+                )?;
+
+                // 11. Karis Bloom Pyramid + Horizontal Anamorphic Streak
+                let (bl0, bl1) = (srv_range(0), srv_range(1));
+                let bloom_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&bl0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&bl1, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[static_linear_clamp_sampler(0)],
+                )?;
+                let bloom_down_pso = build_graphics_pso(
+                    &device,
+                    &bloom_rs,
+                    builder.bc("bloom_vs"),
+                    Some(builder.bc("bloom_down_ps")),
+                    &[],
+                    fullscreen_pso_opts(&HDR_FMT),
+                    "bloom_down",
+                )?;
+                let bloom_up_pso = build_graphics_pso(
+                    &device,
+                    &bloom_rs,
+                    builder.bc("bloom_vs"),
+                    Some(builder.bc("bloom_up_ps")),
+                    &[],
+                    fullscreen_pso_opts(&HDR_FMT),
+                    "bloom_up",
+                )?;
+                let bloom_streak_pso = build_graphics_pso(
+                    &device,
+                    &bloom_rs,
+                    builder.bc("bloom_vs"),
+                    Some(builder.bc("bloom_streak_ps")),
+                    &[],
+                    fullscreen_pso_opts(&HDR_FMT),
+                    "bloom_streak",
+                )?;
+
+                builder.gtao_rs = Some(gtao_rs);
+                builder.gtao_pso = Some(gtao_pso);
+                builder.aobl_pso = Some(aobl_pso);
+                builder.ssr_compose_rs = Some(ssr_compose_rs);
+                builder.ssr_pso = Some(ssr_pso);
+                builder.compose_pso = Some(compose_pso);
+                builder.oidn_rs = Some(oidn_rs);
+                builder.oidn_pso = Some(oidn_pso);
+                builder.taa_rs = Some(taa_rs);
+                builder.taa_pso = Some(taa_pso);
+                builder.dof_rs = Some(dof_rs);
+                builder.coc_pso = Some(coc_pso);
+                builder.dof_pso = Some(dof_pso);
+                builder.bloom_rs = Some(bloom_rs);
+                builder.bloom_down_pso = Some(bloom_down_pso);
+                builder.bloom_up_pso = Some(bloom_up_pso);
+                builder.bloom_streak_pso = Some(bloom_streak_pso);
+                builder.step = 2;
+                Ok(StudioInitProgress::InProgress {
+                    completed_steps: 2,
+                    total_steps: STUDIO_INIT_TOTAL_STEPS,
+                })
+            }
+            2 => {
+                let msaa_samples = builder.msaa_samples;
+
+                // 12. Final Cinema Grade (AgX + RCAS + Bloom + Streak + Auto-Exposure + Split-Toning)
+                let (pp0, pp1, pp2, pp3, pp4) = (
+                    srv_range(0),
+                    srv_range(1),
+                    srv_range(2),
+                    srv_range(3),
+                    srv_range(4),
+                );
+                let post_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&pp0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&pp1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&pp2, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&pp3, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&pp4, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[static_linear_clamp_sampler(0)],
+                )?;
+                let post_pso = build_graphics_pso(
+                    &device,
+                    &post_rs,
+                    builder.bc("post_vs"),
+                    Some(builder.bc("post_ps")),
+                    &[],
+                    fullscreen_pso_opts(&UNORM_FMT),
+                    "post_process",
+                )?;
+
+                // 13. Post-tonemap AA (FXAA 3.11, 3-pass Color SMAA 1x, UI composite) + Depth Copy/Resolve
+                let (aa0, aa1) = (srv_range(0), srv_range(1));
+                let aa_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&aa0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&aa1, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[
+                        static_linear_clamp_sampler(0),
+                        static_point_clamp_sampler(1),
+                    ],
+                )?;
+                let fxaa_pso = build_graphics_pso(
+                    &device,
+                    &aa_rs,
+                    builder.bc("aa_vs"),
+                    Some(builder.bc("fxaa_ps")),
+                    &[],
+                    fullscreen_pso_opts(&UNORM_FMT),
+                    "fxaa",
+                )?;
+                let smaa_edge_pso = build_graphics_pso(
+                    &device,
+                    &aa_rs,
+                    builder.bc("aa_vs"),
+                    Some(builder.bc("smaa_edge_ps")),
+                    &[],
+                    fullscreen_pso_opts(&RG8_FMT),
+                    "smaa_edge",
+                )?;
+                let smaa_weight_pso = build_graphics_pso(
+                    &device,
+                    &aa_rs,
+                    builder.bc("aa_vs"),
+                    Some(builder.bc("smaa_weight_ps")),
+                    &[],
+                    fullscreen_pso_opts(&UNORM_FMT),
+                    "smaa_weight",
+                )?;
+                let smaa_blend_pso = build_graphics_pso(
+                    &device,
+                    &aa_rs,
+                    builder.bc("aa_vs"),
+                    Some(builder.bc("smaa_blend_ps")),
+                    &[],
+                    fullscreen_pso_opts(&UNORM_FMT),
+                    "smaa_blend",
+                )?;
+                let ui_composite_pso = build_graphics_pso(
+                    &device,
+                    &aa_rs,
+                    builder.bc("aa_vs"),
+                    Some(builder.bc("ui_composite_ps")),
+                    &[],
+                    PsoOptions {
+                        blend: BlendMode::PremultipliedAlpha,
+                        ..fullscreen_pso_opts(&UNORM_FMT)
+                    },
+                    "ui_composite",
+                )?;
+
+                let dc_r2 = srv_range(2);
+                let depth_copy_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&dc_r2, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[
+                        static_linear_clamp_sampler(0),
+                        static_point_clamp_sampler(1),
+                    ],
+                )?;
+                let dc_opts = PsoOptions {
+                    rtv_formats: &[],
+                    dsv_format: DXGI_FORMAT_D32_FLOAT,
+                    depth_enable: true,
+                    depth_write: true,
+                    depth_func: D3D12_COMPARISON_FUNC_ALWAYS,
+                    cull_mode: D3D12_CULL_MODE_NONE,
+                    front_ccw: true,
+                    blend: BlendMode::Opaque,
+                    depth_bias: 0,
+                    slope_bias: 0.0,
+                    sample_count: 1,
+                };
+                let depth_copy_pso = build_graphics_pso(
+                    &device,
+                    &depth_copy_rs,
+                    builder.bc("aa_vs"),
+                    Some(builder.bc("depth_copy_ps")),
+                    &[],
+                    dc_opts,
+                    "depth_copy",
+                )?;
+                let depth_copy_msaa_pso = if msaa_samples > 1 {
+                    Some(build_graphics_pso(
+                        &device,
+                        &depth_copy_rs,
+                        builder.bc("aa_vs"),
+                        Some(builder.bc("depth_copy_ps")),
+                        &[],
+                        dc_opts.with_samples(msaa_samples),
+                        "depth_copy_msaa",
+                    )?)
+                } else {
+                    None
+                };
+
+                let dr_r3 = srv_range(3);
+                let depth_resolve_msaa_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&dr_r3, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[],
+                )?;
+                let depth_resolve_msaa_pso = if msaa_samples > 1 {
+                    Some(build_graphics_pso(
+                        &device,
+                        &depth_resolve_msaa_rs,
+                        builder.bc("aa_vs"),
+                        Some(builder.bc("depth_resolve_msaa_ps")),
+                        &[],
+                        dc_opts,
+                        "depth_resolve_msaa",
+                    )?)
+                } else {
+                    None
+                };
+
+                // 14. Post-TAA Studio Dust Motes
+                let (du0, du1, du2) = (srv_range(0), srv_range(1), srv_range(2));
+                let dust_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_ALL),
+                        root_cbv(1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&du0, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&du1, D3D12_SHADER_VISIBILITY_PIXEL),
+                        root_srv_table(&du2, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[
+                        static_shadow_cmp_sampler(0),
+                        static_point_clamp_sampler(1),
+                        static_linear_wrap_sampler(2),
+                    ],
+                )?;
+                let dust_pso = build_graphics_pso(
+                    &device,
+                    &dust_rs,
+                    builder.bc("dust_vs"),
+                    Some(builder.bc("dust_ps")),
+                    &[],
+                    PsoOptions {
+                        rtv_formats: &UNORM_FMT,
+                        dsv_format: DXGI_FORMAT_UNKNOWN,
+                        depth_enable: false,
+                        depth_write: false,
+                        depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
+                        cull_mode: D3D12_CULL_MODE_NONE,
+                        front_ccw: true,
+                        blend: BlendMode::Additive,
+                        depth_bias: 0,
+                        slope_bias: 0.0,
+                        sample_count: 1,
+                    },
+                    "studio_dust",
+                )?;
+
+                // 15. GPU Picking (R32_UINT)
+                let pick_rs = serialize_graphics_rs(
+                    &device,
+                    &[root_cbv(0, D3D12_SHADER_VISIBILITY_VERTEX)],
+                    &[],
+                )?;
+                let pick_pso = build_graphics_pso(
+                    &device,
+                    &pick_rs,
+                    builder.bc("pick_vs"),
+                    Some(builder.bc("pick_ps")),
+                    &elems,
+                    PsoOptions {
+                        rtv_formats: &R32U_FMT,
+                        dsv_format: DXGI_FORMAT_D32_FLOAT,
+                        depth_enable: true,
+                        depth_write: true,
+                        depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
+                        cull_mode: D3D12_CULL_MODE_NONE,
+                        front_ccw: true,
+                        blend: BlendMode::Opaque,
+                        depth_bias: 0,
+                        slope_bias: 0.0,
+                        sample_count: 1,
+                    },
+                    "picking",
+                )?;
+
+                // 16. Stage 1 Pencil drafting
+                let pencil_rs = serialize_graphics_rs(
+                    &device,
+                    &[
+                        root_cbv(0, D3D12_SHADER_VISIBILITY_VERTEX),
+                        root_cbv(1, D3D12_SHADER_VISIBILITY_PIXEL),
+                    ],
+                    &[],
+                )?;
+                let pencil_pso = build_graphics_pso(
+                    &device,
+                    &pencil_rs,
+                    builder.bc("pencil_vs"),
+                    Some(builder.bc("pencil_ps")),
+                    &elems,
+                    PsoOptions {
+                        rtv_formats: &UNORM_FMT,
+                        dsv_format: DXGI_FORMAT_D32_FLOAT,
+                        depth_enable: true,
+                        depth_write: true,
+                        depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
+                        cull_mode: D3D12_CULL_MODE_NONE,
+                        front_ccw: true,
+                        blend: BlendMode::Opaque,
+                        depth_bias: 0,
+                        slope_bias: 0.0,
+                        sample_count: 1,
+                    },
+                    "pencil_draft",
+                )?;
+
+                builder.post_rs = Some(post_rs);
+                builder.post_pso = Some(post_pso);
+                builder.aa_rs = Some(aa_rs);
+                builder.fxaa_pso = Some(fxaa_pso);
+                builder.smaa_edge_pso = Some(smaa_edge_pso);
+                builder.smaa_weight_pso = Some(smaa_weight_pso);
+                builder.smaa_blend_pso = Some(smaa_blend_pso);
+                builder.ui_composite_pso = Some(ui_composite_pso);
+                builder.depth_copy_rs = Some(depth_copy_rs);
+                builder.depth_copy_pso = Some(depth_copy_pso);
+                builder.depth_copy_msaa_pso = depth_copy_msaa_pso;
+                builder.depth_resolve_msaa_rs = Some(depth_resolve_msaa_rs);
+                builder.depth_resolve_msaa_pso = depth_resolve_msaa_pso;
+                builder.dust_rs = Some(dust_rs);
+                builder.dust_pso = Some(dust_pso);
+                builder.pick_rs = Some(pick_rs);
+                builder.pick_pso = Some(pick_pso);
+                builder.pencil_rs = Some(pencil_rs);
+                builder.pencil_pso = Some(pencil_pso);
+                builder.step = 3;
+                Ok(StudioInitProgress::InProgress {
+                    completed_steps: 3,
+                    total_steps: STUDIO_INIT_TOTAL_STEPS,
+                })
+            }
+            _ => {
+                // Step 3 -> Ready: upload screen quad + procedural textures + create scaled/output targets.
+                let b = self
+                    .pending_studio_init
+                    .take()
+                    .expect("pending_studio_init checked above");
+                let msaa_samples = b.msaa_samples;
+
+                let quad_verts = [
+                    GpuVertex {
+                        position: [-0.5, -0.5, 0.0, 0.0],
+                        normal: [0.0, 0.0, 1.0, 0.0],
+                        uv_layer: [0.0, 1.0, 0.0, 0.0],
+                        color: [1.0, 1.0, 1.0, 1.0],
+                    },
+                    GpuVertex {
+                        position: [0.5, -0.5, 0.0, 0.0],
+                        normal: [0.0, 0.0, 1.0, 0.0],
+                        uv_layer: [1.0, 1.0, 0.0, 0.0],
+                        color: [1.0, 1.0, 1.0, 1.0],
+                    },
+                    GpuVertex {
+                        position: [0.5, 0.5, 0.0, 0.0],
+                        normal: [0.0, 0.0, 1.0, 0.0],
+                        uv_layer: [1.0, 0.0, 0.0, 0.0],
+                        color: [1.0, 1.0, 1.0, 1.0],
+                    },
+                    GpuVertex {
+                        position: [-0.5, 0.5, 0.0, 0.0],
+                        normal: [0.0, 0.0, 1.0, 0.0],
+                        uv_layer: [0.0, 0.0, 0.0, 0.0],
+                        color: [1.0, 1.0, 1.0, 1.0],
+                    },
+                ];
+                let quad_idx: [u32; 6] = [0, 1, 2, 0, 2, 3];
+                let (screen_quad_vb, screen_quad_ib) = upload_two_buffers_sync(
+                    &mut self.dev,
+                    &quad_verts,
+                    D3D12_RESOURCE_FLAG_NONE,
+                    D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
+                    &quad_idx,
+                    D3D12_RESOURCE_FLAG_NONE,
+                    D3D12_RESOURCE_STATE_INDEX_BUFFER,
+                )?;
+                let screen_quad_vbv = D3D12_VERTEX_BUFFER_VIEW {
+                    BufferLocation: unsafe { screen_quad_vb.GetGPUVirtualAddress() },
+                    SizeInBytes: std::mem::size_of_val(&quad_verts) as u32,
+                    StrideInBytes: std::mem::size_of::<GpuVertex>() as u32,
+                };
+                let screen_quad_ibv = D3D12_INDEX_BUFFER_VIEW {
+                    BufferLocation: unsafe { screen_quad_ib.GetGPUVirtualAddress() },
+                    SizeInBytes: std::mem::size_of_val(&quad_idx) as u32,
+                    Format: DXGI_FORMAT_R32_UINT,
+                };
+
+                let mut env_dark = None;
+                let mut env_light = None;
+                let mut norm_skin = None;
+                let mut norm_muscle = None;
+                let mut norm_fabric = None;
+                let mut noise_3d = None;
+                let mut stages = Vec::new();
+                let cpu_ed = self.srv_heap.cpu_handle(SRV_ENV_DARK);
+                let cpu_el = self.srv_heap.cpu_handle(SRV_ENV_LIGHT);
+                let cpu_ns = self.srv_heap.cpu_handle(SRV_NORM_SKIN);
+                let cpu_nm = self.srv_heap.cpu_handle(SRV_NORM_MUSCLE);
+                let cpu_nf = self.srv_heap.cpu_handle(SRV_NORM_FABRIC);
+                let cpu_n3 = self.srv_heap.cpu_handle(SRV_NOISE_3D);
+                let dev_c = self.dev.device.clone();
+                self.dev.execute_one_shot(|cmd| {
+                    let (ed, st) =
+                        upload_cubemap_rgba16f_on_cmd(&dev_c, cmd, proc_tex.env_dark_mips, cpu_ed)?;
+                    stages.push(st);
+                    let (el, st) = upload_cubemap_rgba16f_on_cmd(
+                        &dev_c,
+                        cmd,
+                        proc_tex.env_light_mips,
+                        cpu_el,
+                    )?;
+                    stages.push(st);
+                    let (ns, st) = upload_rgba8_texture_on_cmd(
+                        &dev_c,
+                        cmd,
+                        proc_tex.normal_size,
+                        proc_tex.normal_size,
+                        proc_tex.skin_normal_rgba8,
+                        DXGI_FORMAT_R8G8B8A8_UNORM,
+                        cpu_ns,
+                    )?;
+                    stages.push(st);
+                    let (nm, st) = upload_rgba8_texture_on_cmd(
+                        &dev_c,
+                        cmd,
+                        proc_tex.normal_size,
+                        proc_tex.normal_size,
+                        proc_tex.muscle_normal_rgba8,
+                        DXGI_FORMAT_R8G8B8A8_UNORM,
+                        cpu_nm,
+                    )?;
+                    stages.push(st);
+                    let (nf, st) = upload_rgba8_texture_on_cmd(
+                        &dev_c,
+                        cmd,
+                        proc_tex.normal_size,
+                        proc_tex.normal_size,
+                        proc_tex.fabric_normal_rgba8,
+                        DXGI_FORMAT_R8G8B8A8_UNORM,
+                        cpu_nf,
+                    )?;
+                    stages.push(st);
+                    let (n3, st) = upload_volume_r8_on_cmd(
+                        &dev_c,
+                        cmd,
+                        proc_tex.noise_3d_size,
+                        proc_tex.noise_3d_r8,
+                        cpu_n3,
+                    )?;
+                    stages.push(st);
+                    env_dark = Some(ed);
+                    env_light = Some(el);
+                    norm_skin = Some(ns);
+                    norm_muscle = Some(nm);
+                    norm_fabric = Some(nf);
+                    noise_3d = Some(n3);
+                    Ok(())
+                })?;
+                drop(stages);
+
+                let key = TargetKey {
+                    rw: self.width,
+                    rh: self.height,
+                    ao_w: (self.width / 2).max(1),
+                    ao_h: (self.height / 2).max(1),
+                    shadow_res: DEFAULT_SHADOW_RES,
+                    msaa_samples,
+                };
+                let targets = create_scaled_targets(
+                    &device,
+                    &self.rtv_heap,
+                    &self.dsv_heap,
+                    &self.srv_heap,
+                    key,
+                )?;
+                let out_targets = create_output_targets(
+                    &device,
+                    &self.rtv_heap,
+                    &self.dsv_heap,
+                    &self.srv_heap,
+                    self.width,
+                    self.height,
+                    msaa_samples,
+                )?;
+                let pick_readback = create_committed_buffer(
+                    &device,
+                    D3D12_HEAP_TYPE_READBACK,
+                    256,
+                    D3D12_RESOURCE_FLAG_NONE,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                )?;
+
+                self.studio = Some(StudioPipelines {
+                    msaa_samples,
+                    shadow_rs: b.shadow_rs.expect("step 0"),
+                    shadow_pso: b.shadow_pso.expect("step 0"),
+                    grid_rs: b.grid_rs.expect("step 0"),
+                    grid_pso: b.grid_pso.expect("step 0"),
+                    grid_msaa_pso: b.grid_msaa_pso,
+                    char_rs: b.char_rs.expect("step 0"),
+                    char_pso: b.char_pso.expect("step 0"),
+                    char_msaa_pso: b.char_msaa_pso,
+                    outline_rs: b.outline_rs.expect("step 0"),
+                    outline_pso: b.outline_pso.expect("step 0"),
+                    outline_msaa_pso: b.outline_msaa_pso,
+                    diegetic_rs: b.diegetic_rs.expect("step 0"),
+                    diegetic_solid_pso: b.diegetic_solid_pso.expect("step 0"),
+                    diegetic_screen_pso: b.diegetic_screen_pso.expect("step 0"),
+                    diegetic_solid_msaa_pso: b.diegetic_solid_msaa_pso,
+                    diegetic_screen_msaa_pso: b.diegetic_screen_msaa_pso,
+                    gtao_rs: b.gtao_rs.expect("step 1"),
+                    gtao_pso: b.gtao_pso.expect("step 1"),
+                    aobl_pso: b.aobl_pso.expect("step 1"),
+                    ssr_compose_rs: b.ssr_compose_rs.expect("step 1"),
+                    ssr_pso: b.ssr_pso.expect("step 1"),
+                    compose_pso: b.compose_pso.expect("step 1"),
+                    oidn_rs: b.oidn_rs.expect("step 1"),
+                    oidn_pso: b.oidn_pso.expect("step 1"),
+                    taa_rs: b.taa_rs.expect("step 1"),
+                    taa_pso: b.taa_pso.expect("step 1"),
+                    dof_rs: b.dof_rs.expect("step 1"),
+                    coc_pso: b.coc_pso.expect("step 1"),
+                    dof_pso: b.dof_pso.expect("step 1"),
+                    bloom_rs: b.bloom_rs.expect("step 1"),
+                    bloom_down_pso: b.bloom_down_pso.expect("step 1"),
+                    bloom_up_pso: b.bloom_up_pso.expect("step 1"),
+                    bloom_streak_pso: b.bloom_streak_pso.expect("step 1"),
+                    post_rs: b.post_rs.expect("step 2"),
+                    post_pso: b.post_pso.expect("step 2"),
+                    aa_rs: b.aa_rs.expect("step 2"),
+                    fxaa_pso: b.fxaa_pso.expect("step 2"),
+                    smaa_edge_pso: b.smaa_edge_pso.expect("step 2"),
+                    smaa_weight_pso: b.smaa_weight_pso.expect("step 2"),
+                    smaa_blend_pso: b.smaa_blend_pso.expect("step 2"),
+                    ui_composite_pso: b.ui_composite_pso.expect("step 2"),
+                    depth_copy_rs: b.depth_copy_rs.expect("step 2"),
+                    depth_copy_pso: b.depth_copy_pso.expect("step 2"),
+                    depth_copy_msaa_pso: b.depth_copy_msaa_pso,
+                    depth_resolve_msaa_rs: b.depth_resolve_msaa_rs.expect("step 2"),
+                    depth_resolve_msaa_pso: b.depth_resolve_msaa_pso,
+                    dust_rs: b.dust_rs.expect("step 2"),
+                    dust_pso: b.dust_pso.expect("step 2"),
+                    pick_rs: b.pick_rs.expect("step 2"),
+                    pick_pso: b.pick_pso.expect("step 2"),
+                    pencil_rs: b.pencil_rs.expect("step 2"),
+                    pencil_pso: b.pencil_pso.expect("step 2"),
+                    _screen_quad_vb: screen_quad_vb,
+                    _screen_quad_ib: screen_quad_ib,
+                    screen_quad_vbv,
+                    screen_quad_ibv,
+                    _env_dark: env_dark
+                        .ok_or_else(|| Dx12Error::Other("env_dark missing".to_owned()))?,
+                    _env_light: env_light
+                        .ok_or_else(|| Dx12Error::Other("env_light missing".to_owned()))?,
+                    _norm_skin: norm_skin
+                        .ok_or_else(|| Dx12Error::Other("norm_skin missing".to_owned()))?,
+                    _norm_muscle: norm_muscle
+                        .ok_or_else(|| Dx12Error::Other("norm_muscle missing".to_owned()))?,
+                    _norm_fabric: norm_fabric
+                        .ok_or_else(|| Dx12Error::Other("norm_fabric missing".to_owned()))?,
+                    _noise_3d: noise_3d
+                        .ok_or_else(|| Dx12Error::Other("noise_3d missing".to_owned()))?,
+                    targets,
+                    out_targets,
+                    pick_readback,
+                    scene_mesh: None,
+                    dynamic_vbs: [None, None],
+                    mesh_generation: 0,
+                    last_shadow_key: None,
+                    taa_parity: 0,
+                    taa_valid: false,
+                    prev_vp: Mat4::IDENTITY.to_cols_array_2d(),
+                    frame_counter: 0,
+                    sources: b.compiled.reloadable,
+                    last_reload_error: None,
+                });
+                Ok(StudioInitProgress::Ready)
+            }
+        }
+    }
+
     /// Creates a full studio native DX12 session with all 21 HLSL SM 5.1 pipelines:
     /// Shadow Map, G-buffer MRT (Grid + Character + Outline), GTAO + Bilateral Blur, SSR,
     /// HDR Compose (Multi-Bounce AO + Contact Shadows + Specular Occlusion + 3D Haze),
@@ -1987,1082 +3356,9 @@ impl Dx12SurfaceSession {
         proc_tex: &StudioProceduralTextures<'_>,
     ) -> Result<Self, Dx12Error> {
         let mut s = create_core_session(wh, width, height, sources.overlay_2d)?;
-        let device = s.dev.device.clone();
-        let elems = gpu_vertex_input_layout();
-        let msaa_samples = query_msaa_sample_count(&device);
-
-        // Compile all HLSL SM 5.1 stages in parallel across worker threads (with O3 optimization).
-        let specs: [(&str, &str, &str, &str); 38] = [
-            ("shadow_vs", sources.shadow_depth, "vs_main", "vs_5_1"),
-            ("grid_vs", sources.grid, "vs_main", "vs_5_1"),
-            ("grid_ps", sources.grid, "ps_main", "ps_5_1"),
-            ("char_vs", sources.character_pbr_npr, "vs_main", "vs_5_1"),
-            ("char_ps", sources.character_pbr_npr, "ps_main", "ps_5_1"),
-            ("outline_vs", sources.outline_npr, "vs_main", "vs_5_1"),
-            ("outline_ps", sources.outline_npr, "ps_main", "ps_5_1"),
-            ("diegetic_vs", sources.diegetic_ui_3d, "vs_main", "vs_5_1"),
-            ("diegetic_ps", sources.diegetic_ui_3d, "ps_main", "ps_5_1"),
-            ("gtao_vs", sources.ssao, "vs_main", "vs_5_1"),
-            ("gtao_ps", sources.ssao, "ps_main", "ps_5_1"),
-            ("aobl_ps", sources.ssao, "ps_bilateral", "ps_5_1"),
-            ("ssr_vs", sources.ssr_compose, "vs_main", "vs_5_1"),
-            ("ssr_ps", sources.ssr_compose, "ps_ssr", "ps_5_1"),
-            ("compose_ps", sources.ssr_compose, "ps_compose", "ps_5_1"),
-            ("oidn_vs", sources.oidn_denoise, "vs_main", "vs_5_1"),
-            ("oidn_ps", sources.oidn_denoise, "ps_main", "ps_5_1"),
-            ("taa_vs", sources.taa, "vs_main", "vs_5_1"),
-            ("taa_ps", sources.taa, "ps_main", "ps_5_1"),
-            ("dof_vs", sources.dof, "vs_main", "vs_5_1"),
-            ("coc_ps", sources.dof, "ps_coc", "ps_5_1"),
-            ("dof_ps", sources.dof, "ps_dof", "ps_5_1"),
-            ("bloom_vs", sources.bloom_streak, "vs_main", "vs_5_1"),
-            ("bloom_down_ps", sources.bloom_streak, "ps_down", "ps_5_1"),
-            ("bloom_up_ps", sources.bloom_streak, "ps_up", "ps_5_1"),
-            (
-                "bloom_streak_ps",
-                sources.bloom_streak,
-                "ps_streak",
-                "ps_5_1",
-            ),
-            ("post_vs", sources.post_process, "vs_main", "vs_5_1"),
-            ("post_ps", sources.post_process, "ps_main", "ps_5_1"),
-            ("aa_vs", sources.aa_post, "vs_main", "vs_5_1"),
-            ("fxaa_ps", sources.aa_post, "ps_fxaa", "ps_5_1"),
-            ("smaa_edge_ps", sources.aa_post, "ps_smaa_edge", "ps_5_1"),
-            (
-                "smaa_weight_ps",
-                sources.aa_post,
-                "ps_smaa_weight",
-                "ps_5_1",
-            ),
-            ("smaa_blend_ps", sources.aa_post, "ps_smaa_blend", "ps_5_1"),
-            ("depth_copy_ps", sources.aa_post, "ps_depth_copy", "ps_5_1"),
-            (
-                "depth_resolve_msaa_ps",
-                sources.aa_post,
-                "ps_depth_resolve_msaa",
-                "ps_5_1",
-            ),
-            (
-                "ui_composite_ps",
-                sources.aa_post,
-                "ps_ui_composite",
-                "ps_5_1",
-            ),
-            ("dust_vs", sources.studio_dust, "vs_main", "vs_5_1"),
-            ("dust_ps", sources.studio_dust, "ps_main", "ps_5_1"),
-        ];
-        let extra_specs = [
-            ("pick_vs", sources.picking, "vs_main", "vs_5_1"),
-            ("pick_ps", sources.picking, "ps_main", "ps_5_1"),
-            ("pencil_vs", sources.pencil, "vs_main", "vs_5_1"),
-            ("pencil_ps", sources.pencil, "ps_main", "ps_5_1"),
-        ];
-        let all_specs: Vec<(&str, &str, &str, &str)> =
-            specs.into_iter().chain(extra_specs).collect();
-        let workers = std::thread::available_parallelism()
-            .map_or(4, std::num::NonZeroUsize::get)
-            .clamp(2, 8);
-        let chunk_sz = all_specs.len().div_ceil(workers);
-        type CompiledChunk<'a> = Result<Vec<(&'a str, Vec<u8>)>, Dx12Error>;
-        let compiled_chunks: Vec<CompiledChunk<'_>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = all_specs
-                .chunks(chunk_sz)
-                .map(|chunk| {
-                    scope.spawn(move || -> CompiledChunk<'_> {
-                        let mut out = Vec::with_capacity(chunk.len());
-                        for &(lbl, src, entry, target) in chunk {
-                            out.push((lbl, compile_hlsl(src, entry, target, lbl)?));
-                        }
-                        Ok(out)
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| {
-                    h.join().unwrap_or_else(|_| {
-                        Err(Dx12Error::Other("HLSL compile thread panicked".to_owned()))
-                    })
-                })
-                .collect()
-        });
-        let mut bc: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
-        for res in compiled_chunks {
-            for (k, v) in res? {
-                bc.insert(k, v);
-            }
-        }
-        let get_bc = |k: &str| {
-            bc.get(k)
-                .map(Vec::as_slice)
-                .expect("compiled shader present")
-        };
-
-        // 1. Shadow depth
-        let shadow_rs =
-            serialize_graphics_rs(&device, &[root_cbv(0, D3D12_SHADER_VISIBILITY_VERTEX)], &[])?;
-        let shadow_pso = build_graphics_pso(
-            &device,
-            &shadow_rs,
-            get_bc("shadow_vs"),
-            None,
-            &elems,
-            PsoOptions {
-                rtv_formats: &[],
-                dsv_format: DXGI_FORMAT_D32_FLOAT,
-                depth_enable: true,
-                depth_write: true,
-                depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-                cull_mode: D3D12_CULL_MODE_NONE,
-                front_ccw: true,
-                blend: BlendMode::Opaque,
-                depth_bias: 900,
-                slope_bias: 1.6,
-                sample_count: 1,
-            },
-            "shadow_depth",
-        )?;
-
-        // 2. Spatial grid (3 MRTs + SV_Depth, 1× and optional 4× MSAA)
-        let gr_r0 = srv_range(0);
-        let gr_r1 = srv_range(1);
-        let grid_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_ALL),
-                root_cbv(1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_cbv(2, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_cbv(3, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_cbv(4, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&gr_r0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&gr_r1, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[static_linear_clamp_sampler(0), static_shadow_cmp_sampler(1)],
-        )?;
-        let grid_opts = PsoOptions {
-            rtv_formats: &GBUF_RTV_FORMATS,
-            dsv_format: DXGI_FORMAT_D32_FLOAT,
-            depth_enable: true,
-            depth_write: true,
-            depth_func: D3D12_COMPARISON_FUNC_ALWAYS,
-            cull_mode: D3D12_CULL_MODE_NONE,
-            front_ccw: true,
-            blend: BlendMode::Opaque,
-            depth_bias: 0,
-            slope_bias: 0.0,
-            sample_count: 1,
-        };
-        let grid_pso = build_graphics_pso(
-            &device,
-            &grid_rs,
-            get_bc("grid_vs"),
-            Some(get_bc("grid_ps")),
-            &[],
-            grid_opts,
-            "spatial_grid",
-        )?;
-        let grid_msaa_pso = if msaa_samples > 1 {
-            Some(build_graphics_pso(
-                &device,
-                &grid_rs,
-                get_bc("grid_vs"),
-                Some(get_bc("grid_ps")),
-                &[],
-                grid_opts.with_samples(msaa_samples),
-                "spatial_grid_msaa",
-            )?)
-        } else {
-            None
-        };
-
-        // 3. Character PBR/NPR (3 MRTs + PMREM Cube + Sobel micro-normals + painted atlas, 1× and 4× MSAA)
-        let (cr0, cr1, cr2, cr3, cr4, cr5) = (
-            srv_range(0),
-            srv_range(1),
-            srv_range(2),
-            srv_range(3),
-            srv_range(4),
-            srv_range(5),
-        );
-        let char_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_ALL),
-                root_cbv(1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_cbv(2, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_cbv(3, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_cbv(4, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&cr0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&cr1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&cr2, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&cr3, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&cr4, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&cr5, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[
-                static_shadow_cmp_sampler(0),
-                static_linear_wrap_sampler(1),
-                static_aniso_clamp_sampler(2, 16, -0.25),
-            ],
-        )?;
-        let char_opts = PsoOptions {
-            rtv_formats: &GBUF_RTV_FORMATS,
-            dsv_format: DXGI_FORMAT_D32_FLOAT,
-            depth_enable: true,
-            depth_write: true,
-            depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-            cull_mode: D3D12_CULL_MODE_NONE,
-            front_ccw: true,
-            blend: BlendMode::Opaque,
-            depth_bias: 0,
-            slope_bias: 0.0,
-            sample_count: 1,
-        };
-        let char_pso = build_graphics_pso(
-            &device,
-            &char_rs,
-            get_bc("char_vs"),
-            Some(get_bc("char_ps")),
-            &elems,
-            char_opts,
-            "character_pbr_npr",
-        )?;
-        let char_msaa_pso = if msaa_samples > 1 {
-            Some(build_graphics_pso(
-                &device,
-                &char_rs,
-                get_bc("char_vs"),
-                Some(get_bc("char_ps")),
-                &elems,
-                char_opts.with_samples(msaa_samples),
-                "character_pbr_npr_msaa",
-            )?)
-        } else {
-            None
-        };
-
-        // 4. Inverted-hull Anime outline (3 MRTs, 1× and 4× MSAA)
-        let outline_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_VERTEX),
-                root_cbv(1, D3D12_SHADER_VISIBILITY_ALL),
-            ],
-            &[],
-        )?;
-        let outline_opts = PsoOptions {
-            rtv_formats: &GBUF_RTV_FORMATS,
-            dsv_format: DXGI_FORMAT_D32_FLOAT,
-            depth_enable: true,
-            depth_write: true,
-            depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-            cull_mode: D3D12_CULL_MODE_FRONT,
-            front_ccw: true,
-            blend: BlendMode::Opaque,
-            depth_bias: 0,
-            slope_bias: 0.0,
-            sample_count: 1,
-        };
-        let outline_pso = build_graphics_pso(
-            &device,
-            &outline_rs,
-            get_bc("outline_vs"),
-            Some(get_bc("outline_ps")),
-            &elems,
-            outline_opts,
-            "outline_npr",
-        )?;
-        let outline_msaa_pso = if msaa_samples > 1 {
-            Some(build_graphics_pso(
-                &device,
-                &outline_rs,
-                get_bc("outline_vs"),
-                Some(get_bc("outline_ps")),
-                &elems,
-                outline_opts.with_samples(msaa_samples),
-                "outline_npr_msaa",
-            )?)
-        } else {
-            None
-        };
-
-        // 5. Diegetic 3D UI housings/knobs/cubes + screen quads (16× anisotropic mipmapped)
-        let ui_r0 = srv_range(0);
-        let diegetic_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_ALL),
-                root_cbv(1, D3D12_SHADER_VISIBILITY_ALL),
-                root_srv_table(&ui_r0, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[static_aniso_clamp_sampler(0, 16, -0.35)],
-        )?;
-        let ui_solid_opts = PsoOptions {
-            rtv_formats: &UNORM_FMT,
-            dsv_format: DXGI_FORMAT_D32_FLOAT,
-            depth_enable: true,
-            depth_write: true,
-            depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-            cull_mode: D3D12_CULL_MODE_BACK,
-            front_ccw: true,
-            blend: BlendMode::Opaque,
-            depth_bias: 0,
-            slope_bias: 0.0,
-            sample_count: 1,
-        };
-        let ui_screen_opts = PsoOptions {
-            rtv_formats: &UNORM_FMT,
-            dsv_format: DXGI_FORMAT_D32_FLOAT,
-            depth_enable: true,
-            depth_write: false,
-            depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-            cull_mode: D3D12_CULL_MODE_NONE,
-            front_ccw: true,
-            blend: BlendMode::Alpha,
-            depth_bias: 0,
-            slope_bias: 0.0,
-            sample_count: 1,
-        };
-        let ui_screen_msaa_opts = PsoOptions {
-            blend: BlendMode::PremultipliedAlpha,
-            sample_count: msaa_samples,
-            ..ui_screen_opts
-        };
-        let diegetic_solid_pso = build_graphics_pso(
-            &device,
-            &diegetic_rs,
-            get_bc("diegetic_vs"),
-            Some(get_bc("diegetic_ps")),
-            &elems,
-            ui_solid_opts,
-            "diegetic_solid",
-        )?;
-        let diegetic_screen_pso = build_graphics_pso(
-            &device,
-            &diegetic_rs,
-            get_bc("diegetic_vs"),
-            Some(get_bc("diegetic_ps")),
-            &elems,
-            ui_screen_opts,
-            "diegetic_screen",
-        )?;
-        let diegetic_solid_msaa_pso = if msaa_samples > 1 {
-            Some(build_graphics_pso(
-                &device,
-                &diegetic_rs,
-                get_bc("diegetic_vs"),
-                Some(get_bc("diegetic_ps")),
-                &elems,
-                ui_solid_opts.with_samples(msaa_samples),
-                "diegetic_solid_msaa",
-            )?)
-        } else {
-            None
-        };
-        let diegetic_screen_msaa_pso = if msaa_samples > 1 {
-            Some(build_graphics_pso(
-                &device,
-                &diegetic_rs,
-                get_bc("diegetic_vs"),
-                Some(get_bc("diegetic_ps")),
-                &elems,
-                ui_screen_msaa_opts,
-                "diegetic_screen_msaa",
-            )?)
-        } else {
-            None
-        };
-
-        // 6. Multi-slice GTAO + Bilateral Blur
-        let (ao_r0, ao_r1) = (srv_range(0), srv_range(1));
-        let gtao_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&ao_r0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&ao_r1, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[static_point_clamp_sampler(0)],
-        )?;
-        let gtao_pso = build_graphics_pso(
-            &device,
-            &gtao_rs,
-            get_bc("gtao_vs"),
-            Some(get_bc("gtao_ps")),
-            &[],
-            fullscreen_pso_opts(&R8_FMT),
-            "gtao",
-        )?;
-        let aobl_pso = build_graphics_pso(
-            &device,
-            &gtao_rs,
-            get_bc("gtao_vs"),
-            Some(get_bc("aobl_ps")),
-            &[],
-            fullscreen_pso_opts(&R8_FMT),
-            "aobl",
-        )?;
-
-        // 7. SSR + HDR Compose
-        let (sc0, sc1, sc2, sc3, sc4, sc5, sc6) = (
-            srv_range(0),
-            srv_range(1),
-            srv_range(2),
-            srv_range(3),
-            srv_range(4),
-            srv_range(5),
-            srv_range(6),
-        );
-        let ssr_compose_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&sc0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&sc1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&sc2, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&sc3, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&sc4, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&sc5, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&sc6, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[
-                static_linear_clamp_sampler(0),
-                static_point_clamp_sampler(1),
-                static_linear_wrap_sampler(2),
-            ],
-        )?;
-        let ssr_pso = build_graphics_pso(
-            &device,
-            &ssr_compose_rs,
-            get_bc("ssr_vs"),
-            Some(get_bc("ssr_ps")),
-            &[],
-            fullscreen_pso_opts(&HDR_FMT),
-            "ssr",
-        )?;
-        let compose_pso = build_graphics_pso(
-            &device,
-            &ssr_compose_rs,
-            get_bc("ssr_vs"),
-            Some(get_bc("compose_ps")),
-            &[],
-            fullscreen_pso_opts(&HDR_FMT),
-            "compose",
-        )?;
-
-        // 8. OIDN A-Trous Denoiser
-        let (oi0, oi1, oi2, oi3) = (srv_range(0), srv_range(1), srv_range(2), srv_range(3));
-        let oidn_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&oi0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&oi1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&oi2, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&oi3, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[
-                static_linear_clamp_sampler(0),
-                static_point_clamp_sampler(1),
-            ],
-        )?;
-        let oidn_pso = build_graphics_pso(
-            &device,
-            &oidn_rs,
-            get_bc("oidn_vs"),
-            Some(get_bc("oidn_ps")),
-            &[],
-            fullscreen_pso_opts(&HDR_FMT),
-            "oidn_denoise",
-        )?;
-
-        // 9. MRT TAA
-        let (ta0, ta1, ta2, ta3) = (srv_range(0), srv_range(1), srv_range(2), srv_range(3));
-        let taa_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&ta0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&ta1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&ta2, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&ta3, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[static_linear_clamp_sampler(0)],
-        )?;
-        let taa_pso = build_graphics_pso(
-            &device,
-            &taa_rs,
-            get_bc("taa_vs"),
-            Some(get_bc("taa_ps")),
-            &[],
-            fullscreen_pso_opts(&TAA_RTV_FORMATS),
-            "taa",
-        )?;
-
-        // 10. Portrait CoC + 44-tap Golden-Angle DOF
-        let (df0, df1) = (srv_range(0), srv_range(1));
-        let dof_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&df0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&df1, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[
-                static_linear_clamp_sampler(0),
-                static_point_clamp_sampler(1),
-            ],
-        )?;
-        let coc_pso = build_graphics_pso(
-            &device,
-            &dof_rs,
-            get_bc("dof_vs"),
-            Some(get_bc("coc_ps")),
-            &[],
-            fullscreen_pso_opts(&HDR_FMT),
-            "coc",
-        )?;
-        let dof_pso = build_graphics_pso(
-            &device,
-            &dof_rs,
-            get_bc("dof_vs"),
-            Some(get_bc("dof_ps")),
-            &[],
-            fullscreen_pso_opts(&HDR_FMT),
-            "dof",
-        )?;
-
-        // 11. Karis Bloom Pyramid + Horizontal Anamorphic Streak
-        let (bl0, bl1) = (srv_range(0), srv_range(1));
-        let bloom_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&bl0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&bl1, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[static_linear_clamp_sampler(0)],
-        )?;
-        let bloom_down_pso = build_graphics_pso(
-            &device,
-            &bloom_rs,
-            get_bc("bloom_vs"),
-            Some(get_bc("bloom_down_ps")),
-            &[],
-            fullscreen_pso_opts(&HDR_FMT),
-            "bloom_down",
-        )?;
-        let bloom_up_pso = build_graphics_pso(
-            &device,
-            &bloom_rs,
-            get_bc("bloom_vs"),
-            Some(get_bc("bloom_up_ps")),
-            &[],
-            fullscreen_pso_opts(&HDR_FMT),
-            "bloom_up",
-        )?;
-        let bloom_streak_pso = build_graphics_pso(
-            &device,
-            &bloom_rs,
-            get_bc("bloom_vs"),
-            Some(get_bc("bloom_streak_ps")),
-            &[],
-            fullscreen_pso_opts(&HDR_FMT),
-            "bloom_streak",
-        )?;
-
-        // 12. Final Cinema Grade (AgX + RCAS + Bloom + Streak + Auto-Exposure + Split-Toning)
-        let (pp0, pp1, pp2, pp3, pp4) = (
-            srv_range(0),
-            srv_range(1),
-            srv_range(2),
-            srv_range(3),
-            srv_range(4),
-        );
-        let post_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&pp0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&pp1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&pp2, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&pp3, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&pp4, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[static_linear_clamp_sampler(0)],
-        )?;
-        let post_pso = build_graphics_pso(
-            &device,
-            &post_rs,
-            get_bc("post_vs"),
-            Some(get_bc("post_ps")),
-            &[],
-            fullscreen_pso_opts(&UNORM_FMT),
-            "post_process",
-        )?;
-
-        // 13. Post-tonemap AA (FXAA 3.11, 3-pass Color SMAA 1x, UI composite) + Depth Copy/Resolve
-        let (aa0, aa1) = (srv_range(0), srv_range(1));
-        let aa_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&aa0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&aa1, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[
-                static_linear_clamp_sampler(0),
-                static_point_clamp_sampler(1),
-            ],
-        )?;
-        let fxaa_pso = build_graphics_pso(
-            &device,
-            &aa_rs,
-            get_bc("aa_vs"),
-            Some(get_bc("fxaa_ps")),
-            &[],
-            fullscreen_pso_opts(&UNORM_FMT),
-            "fxaa",
-        )?;
-        let smaa_edge_pso = build_graphics_pso(
-            &device,
-            &aa_rs,
-            get_bc("aa_vs"),
-            Some(get_bc("smaa_edge_ps")),
-            &[],
-            fullscreen_pso_opts(&RG8_FMT),
-            "smaa_edge",
-        )?;
-        let smaa_weight_pso = build_graphics_pso(
-            &device,
-            &aa_rs,
-            get_bc("aa_vs"),
-            Some(get_bc("smaa_weight_ps")),
-            &[],
-            fullscreen_pso_opts(&UNORM_FMT),
-            "smaa_weight",
-        )?;
-        let smaa_blend_pso = build_graphics_pso(
-            &device,
-            &aa_rs,
-            get_bc("aa_vs"),
-            Some(get_bc("smaa_blend_ps")),
-            &[],
-            fullscreen_pso_opts(&UNORM_FMT),
-            "smaa_blend",
-        )?;
-        let ui_composite_pso = build_graphics_pso(
-            &device,
-            &aa_rs,
-            get_bc("aa_vs"),
-            Some(get_bc("ui_composite_ps")),
-            &[],
-            PsoOptions {
-                blend: BlendMode::PremultipliedAlpha,
-                ..fullscreen_pso_opts(&UNORM_FMT)
-            },
-            "ui_composite",
-        )?;
-
-        let dc_r2 = srv_range(2);
-        let depth_copy_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&dc_r2, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[
-                static_linear_clamp_sampler(0),
-                static_point_clamp_sampler(1),
-            ],
-        )?;
-        let dc_opts = PsoOptions {
-            rtv_formats: &[],
-            dsv_format: DXGI_FORMAT_D32_FLOAT,
-            depth_enable: true,
-            depth_write: true,
-            depth_func: D3D12_COMPARISON_FUNC_ALWAYS,
-            cull_mode: D3D12_CULL_MODE_NONE,
-            front_ccw: true,
-            blend: BlendMode::Opaque,
-            depth_bias: 0,
-            slope_bias: 0.0,
-            sample_count: 1,
-        };
-        let depth_copy_pso = build_graphics_pso(
-            &device,
-            &depth_copy_rs,
-            get_bc("aa_vs"),
-            Some(get_bc("depth_copy_ps")),
-            &[],
-            dc_opts,
-            "depth_copy",
-        )?;
-        let depth_copy_msaa_pso = if msaa_samples > 1 {
-            Some(build_graphics_pso(
-                &device,
-                &depth_copy_rs,
-                get_bc("aa_vs"),
-                Some(get_bc("depth_copy_ps")),
-                &[],
-                dc_opts.with_samples(msaa_samples),
-                "depth_copy_msaa",
-            )?)
-        } else {
-            None
-        };
-
-        let dr_r3 = srv_range(3);
-        let depth_resolve_msaa_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&dr_r3, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[],
-        )?;
-        let depth_resolve_msaa_pso = if msaa_samples > 1 {
-            Some(build_graphics_pso(
-                &device,
-                &depth_resolve_msaa_rs,
-                get_bc("aa_vs"),
-                Some(get_bc("depth_resolve_msaa_ps")),
-                &[],
-                dc_opts,
-                "depth_resolve_msaa",
-            )?)
-        } else {
-            None
-        };
-
-        // 14. Post-TAA Studio Dust Motes
-        let (du0, du1, du2) = (srv_range(0), srv_range(1), srv_range(2));
-        let dust_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_ALL),
-                root_cbv(1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&du0, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&du1, D3D12_SHADER_VISIBILITY_PIXEL),
-                root_srv_table(&du2, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[
-                static_shadow_cmp_sampler(0),
-                static_point_clamp_sampler(1),
-                static_linear_wrap_sampler(2),
-            ],
-        )?;
-        let dust_pso = build_graphics_pso(
-            &device,
-            &dust_rs,
-            get_bc("dust_vs"),
-            Some(get_bc("dust_ps")),
-            &[],
-            PsoOptions {
-                rtv_formats: &UNORM_FMT,
-                dsv_format: DXGI_FORMAT_UNKNOWN,
-                depth_enable: false,
-                depth_write: false,
-                depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-                cull_mode: D3D12_CULL_MODE_NONE,
-                front_ccw: true,
-                blend: BlendMode::Additive,
-                depth_bias: 0,
-                slope_bias: 0.0,
-                sample_count: 1,
-            },
-            "studio_dust",
-        )?;
-
-        // 15. GPU Picking (R32_UINT)
-        let pick_rs =
-            serialize_graphics_rs(&device, &[root_cbv(0, D3D12_SHADER_VISIBILITY_VERTEX)], &[])?;
-        let pick_pso = build_graphics_pso(
-            &device,
-            &pick_rs,
-            get_bc("pick_vs"),
-            Some(get_bc("pick_ps")),
-            &elems,
-            PsoOptions {
-                rtv_formats: &R32U_FMT,
-                dsv_format: DXGI_FORMAT_D32_FLOAT,
-                depth_enable: true,
-                depth_write: true,
-                depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-                cull_mode: D3D12_CULL_MODE_NONE,
-                front_ccw: true,
-                blend: BlendMode::Opaque,
-                depth_bias: 0,
-                slope_bias: 0.0,
-                sample_count: 1,
-            },
-            "picking",
-        )?;
-
-        // 16. Stage 1 Pencil drafting
-        let pencil_rs = serialize_graphics_rs(
-            &device,
-            &[
-                root_cbv(0, D3D12_SHADER_VISIBILITY_VERTEX),
-                root_cbv(1, D3D12_SHADER_VISIBILITY_PIXEL),
-            ],
-            &[],
-        )?;
-        let pencil_pso = build_graphics_pso(
-            &device,
-            &pencil_rs,
-            get_bc("pencil_vs"),
-            Some(get_bc("pencil_ps")),
-            &elems,
-            PsoOptions {
-                rtv_formats: &UNORM_FMT,
-                dsv_format: DXGI_FORMAT_D32_FLOAT,
-                depth_enable: true,
-                depth_write: true,
-                depth_func: D3D12_COMPARISON_FUNC_LESS_EQUAL,
-                cull_mode: D3D12_CULL_MODE_NONE,
-                front_ccw: true,
-                blend: BlendMode::Opaque,
-                depth_bias: 0,
-                slope_bias: 0.0,
-                sample_count: 1,
-            },
-            "pencil_draft",
-        )?;
-
-        // Upload unit quad for diegetic UI screens
-        let quad_verts = [
-            GpuVertex {
-                position: [-0.5, -0.5, 0.0, 0.0],
-                normal: [0.0, 0.0, 1.0, 0.0],
-                uv_layer: [0.0, 1.0, 0.0, 0.0],
-                color: [1.0, 1.0, 1.0, 1.0],
-            },
-            GpuVertex {
-                position: [0.5, -0.5, 0.0, 0.0],
-                normal: [0.0, 0.0, 1.0, 0.0],
-                uv_layer: [1.0, 1.0, 0.0, 0.0],
-                color: [1.0, 1.0, 1.0, 1.0],
-            },
-            GpuVertex {
-                position: [0.5, 0.5, 0.0, 0.0],
-                normal: [0.0, 0.0, 1.0, 0.0],
-                uv_layer: [1.0, 0.0, 0.0, 0.0],
-                color: [1.0, 1.0, 1.0, 1.0],
-            },
-            GpuVertex {
-                position: [-0.5, 0.5, 0.0, 0.0],
-                normal: [0.0, 0.0, 1.0, 0.0],
-                uv_layer: [0.0, 0.0, 0.0, 0.0],
-                color: [1.0, 1.0, 1.0, 1.0],
-            },
-        ];
-        let quad_idx: [u32; 6] = [0, 1, 2, 0, 2, 3];
-        let (screen_quad_vb, screen_quad_ib) = upload_two_buffers_sync(
-            &mut s.dev,
-            &quad_verts,
-            D3D12_RESOURCE_FLAG_NONE,
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER,
-            &quad_idx,
-            D3D12_RESOURCE_FLAG_NONE,
-            D3D12_RESOURCE_STATE_INDEX_BUFFER,
-        )?;
-        let screen_quad_vbv = D3D12_VERTEX_BUFFER_VIEW {
-            BufferLocation: unsafe { screen_quad_vb.GetGPUVirtualAddress() },
-            SizeInBytes: std::mem::size_of_val(&quad_verts) as u32,
-            StrideInBytes: std::mem::size_of::<GpuVertex>() as u32,
-        };
-        let screen_quad_ibv = D3D12_INDEX_BUFFER_VIEW {
-            BufferLocation: unsafe { screen_quad_ib.GetGPUVirtualAddress() },
-            SizeInBytes: std::mem::size_of_val(&quad_idx) as u32,
-            Format: DXGI_FORMAT_R32_UINT,
-        };
-
-        // Upload procedural PMREM cubemaps, Sobel micro-normal maps, and 3D noise volume
-        let mut env_dark = None;
-        let mut env_light = None;
-        let mut norm_skin = None;
-        let mut norm_muscle = None;
-        let mut norm_fabric = None;
-        let mut noise_3d = None;
-        let mut stages = Vec::new();
-        let cpu_ed = s.srv_heap.cpu_handle(SRV_ENV_DARK);
-        let cpu_el = s.srv_heap.cpu_handle(SRV_ENV_LIGHT);
-        let cpu_ns = s.srv_heap.cpu_handle(SRV_NORM_SKIN);
-        let cpu_nm = s.srv_heap.cpu_handle(SRV_NORM_MUSCLE);
-        let cpu_nf = s.srv_heap.cpu_handle(SRV_NORM_FABRIC);
-        let cpu_n3 = s.srv_heap.cpu_handle(SRV_NOISE_3D);
-        let dev_c = s.dev.device.clone();
-        s.dev.execute_one_shot(|cmd| {
-            let (ed, st) =
-                upload_cubemap_rgba16f_on_cmd(&dev_c, cmd, proc_tex.env_dark_mips, cpu_ed)?;
-            stages.push(st);
-            let (el, st) =
-                upload_cubemap_rgba16f_on_cmd(&dev_c, cmd, proc_tex.env_light_mips, cpu_el)?;
-            stages.push(st);
-            let (ns, st) = upload_rgba8_texture_on_cmd(
-                &dev_c,
-                cmd,
-                proc_tex.normal_size,
-                proc_tex.normal_size,
-                proc_tex.skin_normal_rgba8,
-                DXGI_FORMAT_R8G8B8A8_UNORM,
-                cpu_ns,
-            )?;
-            stages.push(st);
-            let (nm, st) = upload_rgba8_texture_on_cmd(
-                &dev_c,
-                cmd,
-                proc_tex.normal_size,
-                proc_tex.normal_size,
-                proc_tex.muscle_normal_rgba8,
-                DXGI_FORMAT_R8G8B8A8_UNORM,
-                cpu_nm,
-            )?;
-            stages.push(st);
-            let (nf, st) = upload_rgba8_texture_on_cmd(
-                &dev_c,
-                cmd,
-                proc_tex.normal_size,
-                proc_tex.normal_size,
-                proc_tex.fabric_normal_rgba8,
-                DXGI_FORMAT_R8G8B8A8_UNORM,
-                cpu_nf,
-            )?;
-            stages.push(st);
-            let (n3, st) = upload_volume_r8_on_cmd(
-                &dev_c,
-                cmd,
-                proc_tex.noise_3d_size,
-                proc_tex.noise_3d_r8,
-                cpu_n3,
-            )?;
-            stages.push(st);
-            env_dark = Some(ed);
-            env_light = Some(el);
-            norm_skin = Some(ns);
-            norm_muscle = Some(nm);
-            norm_fabric = Some(nf);
-            noise_3d = Some(n3);
-            Ok(())
-        })?;
-        drop(stages);
-
-        let key = TargetKey {
-            rw: s.width,
-            rh: s.height,
-            ao_w: (s.width / 2).max(1),
-            ao_h: (s.height / 2).max(1),
-            shadow_res: DEFAULT_SHADOW_RES,
-            msaa_samples,
-        };
-        let targets = create_scaled_targets(&device, &s.rtv_heap, &s.dsv_heap, &s.srv_heap, key)?;
-        let out_targets = create_output_targets(
-            &device,
-            &s.rtv_heap,
-            &s.dsv_heap,
-            &s.srv_heap,
-            s.width,
-            s.height,
-            msaa_samples,
-        )?;
-        let pick_readback = create_committed_buffer(
-            &device,
-            D3D12_HEAP_TYPE_READBACK,
-            256,
-            D3D12_RESOURCE_FLAG_NONE,
-            D3D12_RESOURCE_STATE_COPY_DEST,
-        )?;
-
-        s.studio = Some(StudioPipelines {
-            msaa_samples,
-            shadow_rs,
-            shadow_pso,
-            grid_rs,
-            grid_pso,
-            grid_msaa_pso,
-            char_rs,
-            char_pso,
-            char_msaa_pso,
-            outline_rs,
-            outline_pso,
-            outline_msaa_pso,
-            diegetic_rs,
-            diegetic_solid_pso,
-            diegetic_screen_pso,
-            diegetic_solid_msaa_pso,
-            diegetic_screen_msaa_pso,
-            gtao_rs,
-            gtao_pso,
-            aobl_pso,
-            ssr_compose_rs,
-            ssr_pso,
-            compose_pso,
-            oidn_rs,
-            oidn_pso,
-            taa_rs,
-            taa_pso,
-            dof_rs,
-            coc_pso,
-            dof_pso,
-            bloom_rs,
-            bloom_down_pso,
-            bloom_up_pso,
-            bloom_streak_pso,
-            post_rs,
-            post_pso,
-            aa_rs,
-            fxaa_pso,
-            smaa_edge_pso,
-            smaa_weight_pso,
-            smaa_blend_pso,
-            ui_composite_pso,
-            depth_copy_rs,
-            depth_copy_pso,
-            depth_copy_msaa_pso,
-            depth_resolve_msaa_rs,
-            depth_resolve_msaa_pso,
-            dust_rs,
-            dust_pso,
-            pick_rs,
-            pick_pso,
-            pencil_rs,
-            pencil_pso,
-            _screen_quad_vb: screen_quad_vb,
-            _screen_quad_ib: screen_quad_ib,
-            screen_quad_vbv,
-            screen_quad_ibv,
-            _env_dark: env_dark.ok_or_else(|| Dx12Error::Other("env_dark missing".to_owned()))?,
-            _env_light: env_light
-                .ok_or_else(|| Dx12Error::Other("env_light missing".to_owned()))?,
-            _norm_skin: norm_skin
-                .ok_or_else(|| Dx12Error::Other("norm_skin missing".to_owned()))?,
-            _norm_muscle: norm_muscle
-                .ok_or_else(|| Dx12Error::Other("norm_muscle missing".to_owned()))?,
-            _norm_fabric: norm_fabric
-                .ok_or_else(|| Dx12Error::Other("norm_fabric missing".to_owned()))?,
-            _noise_3d: noise_3d.ok_or_else(|| Dx12Error::Other("noise_3d missing".to_owned()))?,
-            targets,
-            out_targets,
-            pick_readback,
-            scene_mesh: None,
-            dynamic_vbs: [None, None],
-            mesh_generation: 0,
-            last_shadow_key: None,
-            taa_parity: 0,
-            taa_valid: false,
-            prev_vp: Mat4::IDENTITY.to_cols_array_2d(),
-            frame_counter: 0,
-            sources: OwnedShaderSources {
-                grid: sources.grid.to_owned(),
-                character: sources.character_pbr_npr.to_owned(),
-                outline: sources.outline_npr.to_owned(),
-                diegetic: sources.diegetic_ui_3d.to_owned(),
-                post: sources.post_process.to_owned(),
-            },
-            last_reload_error: None,
-        });
+        let compiled = compile_studio_shaders(sources, |_, _, _| {})?;
+        s.begin_studio_init(compiled);
+        while s.step_studio_init(proc_tex)? != StudioInitProgress::Ready {}
         Ok(s)
     }
 

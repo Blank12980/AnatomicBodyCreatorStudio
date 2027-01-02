@@ -18,8 +18,11 @@ pub use diegetic::{
 pub use drafting::{drafting_board_overlay, DraftingInteraction};
 use egui::{FontData, FontDefinitions, FontFamily};
 pub use loader::{
-    build_hourglass_loader_overlay, evaluate_hourglass_phase, hourglass_loader_overlay,
-    paint_hourglass, HourglassFrameState, LoaderTextureCache,
+    build_atelier_loader_overlay, build_hourglass_loader_overlay, build_startup_loader_overlay,
+    evaluate_hourglass_phase, hourglass_loader_overlay, paint_hourglass, startup_loader_clear_srgb,
+    BootStageItem, BootStageStatus, HourglassFrameState, LoaderTextureCache, LoaderThemeStyle,
+    StartupLoaderCache, StartupLoaderSnapshot, TEX_INAPP_LOADER_CARD, TEX_LOADER_EMBLEM,
+    TEX_STARTUP_LOADER_CARD,
 };
 pub use theme::{apply_studio_theme, apply_studio_theme_with_accent, color32_from_hex};
 pub use widgets::{
